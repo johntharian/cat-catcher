@@ -24,7 +24,9 @@ struct CatProfileView: View {
                 onCatRemoved: onCatRemoved, onOpenSighting: onOpenSighting
             )
         } else {
+            // Removed elsewhere (e.g. from the Map tab): leave instead of showing a blank screen.
             catsBackground.ignoresSafeArea()
+                .onAppear(perform: onCatRemoved)
         }
     }
 
@@ -46,6 +48,7 @@ private struct CatProfileContent: View {
     @State private var name = ""
     @State private var notes = ""
     @FocusState private var focus: Field?
+    @Environment(\.scenePhase) private var scenePhase
     @State private var confirmingDelete = false
     @State private var errorMessage: String?
 
@@ -101,6 +104,10 @@ private struct CatProfileContent: View {
         .onChange(of: focus) { old, _ in
             if old != nil { commitEdits() }
         }
+        // Leaving the app mid-edit keeps no focus change, and it may be killed in the background.
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background { commitEdits() }
+        }
         .confirmationDialog(deletePrompt, isPresented: $confirmingDelete, titleVisibility: .visible) {
             Button("Delete", role: .destructive, action: deleteCat)
         }
@@ -116,7 +123,7 @@ private struct CatProfileContent: View {
     private var header: some View {
         VStack(spacing: 12) {
             if let cover = cat.coverSighting {
-                StickerImageView(filename: cover.stickerFilename)
+                StickerImageView(filename: cover.stickerFilename, maxPixelSize: 600)
                     .frame(height: 200)
                     .shadow(color: .black.opacity(0.15), radius: 8, y: 4)
             }
@@ -190,7 +197,7 @@ private struct SightingRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            StickerImageView(filename: sighting.stickerFilename)
+            StickerImageView(filename: sighting.stickerFilename, maxPixelSize: 160)
                 .frame(width: 52, height: 52)
             VStack(alignment: .leading, spacing: 2) {
                 Text(sighting.capturedAt.formatted(date: .abbreviated, time: .shortened))

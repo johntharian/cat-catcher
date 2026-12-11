@@ -1,11 +1,52 @@
 import SwiftData
 import SwiftUI
 
-/// Screens pushed from the Cats tab. Routes carry ids, not models, so a
-/// deleted cat or sighting is looked up afresh and simply isn't rendered.
+/// Screens pushed from the Cats and Map tabs. Routes carry ids, not models, so a
+/// deleted cat or sighting is looked up afresh and its screen closes itself.
 enum CatsRoute: Hashable {
     case cat(UUID)
     case sighting(UUID)
+}
+
+/// The screen for a `CatsRoute`, shared by the Cats and Map navigation stacks.
+struct CatsRouteDestination: View {
+    let route: CatsRoute
+    @Binding var path: [CatsRoute]
+    /// Whether a sighting's cat name opens that cat's profile. Off in the Cats tab,
+    /// where a sighting is only ever reached from its cat's profile.
+    let sightingLinksToCat: Bool
+
+    var body: some View {
+        switch route {
+        case .cat(let id):
+            CatProfileView(
+                catID: id,
+                onCatRemoved: { path.removeAll() },
+                onOpenSighting: { path.append(.sighting($0)) }
+            )
+        case .sighting(let id):
+            SightingDetailView(
+                sightingID: id,
+                onCatRemoved: { path.removeAll() },
+                onOpenCat: catLink
+            )
+        }
+    }
+
+    private var catLink: ((UUID) -> Void)? {
+        guard sightingLinksToCat else { return nil }
+        let path = $path
+        return { id in Self.openCat(id, in: path) }
+    }
+
+    /// Goes back to the cat's profile if it's already in the stack, else pushes it.
+    private static func openCat(_ id: UUID, in path: Binding<[CatsRoute]>) {
+        if let index = path.wrappedValue.lastIndex(of: .cat(id)) {
+            path.wrappedValue.removeSubrange((index + 1)...)
+        } else {
+            path.wrappedValue.append(.cat(id))
+        }
+    }
 }
 
 /// The soft cream background shared by the Cats screens.
@@ -16,7 +57,8 @@ struct CatGridView: View {
     // @Query tracks inserts and changes; the order is applied in memory by
     // last sighting, matching CatRepository.allCatsByRecentSighting().
     @Query private var cats: [Cat]
-    @State private var path: [CatsRoute] = []
+    /// Owned by RootTabView so a finished catch can return to the grid.
+    @Binding var path: [CatsRoute]
 
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 14), count: 3)
 
@@ -47,24 +89,11 @@ struct CatGridView: View {
             .background(catsBackground.ignoresSafeArea())
             .navigationTitle("Cats")
             .navigationDestination(for: CatsRoute.self) { route in
-                switch route {
-                case .cat(let id):
-                    CatProfileView(
-                        catID: id,
-                        onCatRemoved: popToGrid,
-                        onOpenSighting: { path.append(.sighting($0)) }
-                    )
-                case .sighting(let id):
-                    SightingDetailView(sightingID: id, onCatRemoved: popToGrid)
-                }
+                CatsRouteDestination(route: route, path: $path, sightingLinksToCat: false)
             }
         }
         .fontDesign(.rounded)
         .tint(.orange)
-    }
-
-    private func popToGrid() {
-        path.removeAll()
     }
 
     private var emptyState: some View {
@@ -89,7 +118,7 @@ private struct CatGridCell: View {
         VStack(spacing: 6) {
             Group {
                 if let sticker = cat.coverSighting?.stickerFilename {
-                    StickerImageView(filename: sticker)
+                    StickerImageView(filename: sticker, maxPixelSize: 360)
                 } else {
                     Color.clear
                 }

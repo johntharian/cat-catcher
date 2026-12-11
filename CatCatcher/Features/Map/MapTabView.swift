@@ -1,16 +1,11 @@
 import SwiftData
 import SwiftUI
 
-/// Screens pushed from the Map tab, by id like `CatsRoute`.
-enum MapRoute: Hashable {
-    case sighting(UUID)
-}
-
 /// The Map tab: every located sighting pinned as its sticker, with a one-cat filter.
 struct MapTabView: View {
     @Query private var sightings: [Sighting]
     @Query private var cats: [Cat]
-    @State private var path: [MapRoute] = []
+    @State private var path: [CatsRoute] = []
     @State private var catFilter: UUID?
 
     /// The filtered cat, if it still exists.
@@ -43,11 +38,9 @@ struct MapTabView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) { filterMenu }
             }
-            .navigationDestination(for: MapRoute.self) { route in
-                switch route {
-                case .sighting(let id):
-                    SightingDetailView(sightingID: id, onCatRemoved: { path.removeAll() })
-                }
+            // Same screens as the Cats tab; a sighting's cat name opens the cat from here.
+            .navigationDestination(for: CatsRoute.self) { route in
+                CatsRouteDestination(route: route, path: $path, sightingLinksToCat: true)
             }
         }
         .fontDesign(.rounded)

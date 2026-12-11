@@ -7,13 +7,17 @@ import UniformTypeIdentifiers
 struct SightingDetailView: View {
     /// Called when deleting or moving this sighting removed its cat.
     let onCatRemoved: () -> Void
+    /// Opens the sighting's cat; nil hides the link (e.g. when we came from that cat).
+    let onOpenCat: ((UUID) -> Void)?
 
     @Environment(\.modelContext) private var modelContext
+    @Environment(\.dismiss) private var dismiss
     /// Looked up by id so a deleted sighting yields no result instead of a dead model.
     @Query private var matches: [Sighting]
 
-    init(sightingID: UUID, onCatRemoved: @escaping () -> Void) {
+    init(sightingID: UUID, onCatRemoved: @escaping () -> Void, onOpenCat: ((UUID) -> Void)? = nil) {
         self.onCatRemoved = onCatRemoved
+        self.onOpenCat = onOpenCat
         _matches = Query(filter: #Predicate<Sighting> { $0.id == sightingID })
     }
 
@@ -22,10 +26,13 @@ struct SightingDetailView: View {
             SightingDetailContent(
                 sighting: sighting,
                 repository: CatRepository(context: modelContext, images: ImageStore.shared),
-                onCatRemoved: onCatRemoved
+                onCatRemoved: onCatRemoved,
+                onOpenCat: onOpenCat
             )
         } else {
+            // Removed elsewhere (e.g. from another tab): close instead of showing a blank screen.
             catsBackground.ignoresSafeArea()
+                .onAppear { dismiss() }
         }
     }
 }
@@ -34,6 +41,7 @@ private struct SightingDetailContent: View {
     let sighting: Sighting
     let repository: CatRepository
     let onCatRemoved: () -> Void
+    let onOpenCat: ((UUID) -> Void)?
 
     @Environment(\.dismiss) private var dismiss
     @State private var confirmingDelete = false
@@ -54,10 +62,25 @@ private struct SightingDetailContent: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 20) {
-                StickerImageView(filename: sighting.stickerFilename)
+                StickerImageView(filename: sighting.stickerFilename, maxPixelSize: 840)
                     .frame(height: 280)
                     .shadow(color: .black.opacity(0.15), radius: 10, y: 5)
                     .padding(.top, 8)
+
+                if let onOpenCat, let cat = sighting.cat {
+                    Button { onOpenCat(cat.id) } label: {
+                        HStack(spacing: 6) {
+                            Text(cat.displayName)
+                            Image(systemName: "chevron.right")
+                                .font(.subheadline.bold())
+                        }
+                        .font(.title3.bold())
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 10)
+                        .background(Color.white.opacity(0.8), in: Capsule())
+                    }
+                    .accessibilityHint("Opens \(cat.displayName)'s profile")
+                }
 
                 VStack(spacing: 4) {
                     Text(sighting.capturedAt.formatted(date: .long, time: .shortened))
