@@ -17,4 +17,11 @@ import Testing
         #expect(text.hasPrefix("Seen once"))
         #expect(text == "Seen once · last seen 2 hours ago")
     }
+
+    @Test func summaryJustNow() {
+        #expect(seenSummary(count: 2, lastSeen: now.addingTimeInterval(-20), now: now)
+            == "Seen 2 times · last seen just now")
+        #expect(seenSummary(count: 1, lastSeen: now.addingTimeInterval(30), now: now)
+            == "Seen once · last seen just now")
+    }
 }

@@ -12,7 +12,7 @@ struct RootTabView: View {
 
     var body: some View {
         TabView(selection: $selection) {
-            Text("Cats")
+            CatGridView()
                 .tabItem { Label("Cats", systemImage: "cat.fill") }
                 .tag(AppTab.cats)
             Text("Catch")
