@@ -59,4 +59,25 @@ final class StickerImageCache: @unchecked Sendable {
         }
         return loaded
     }
+
+    /// A small decoded thumbnail (long edge ≤ `maxPixelSize`), loaded off the main thread and cached.
+    func thumbnail(named filename: String, maxPixelSize: Int, images: any ImageStoring) async -> CGImage? {
+        let key = thumbnailKey(filename, maxPixelSize: maxPixelSize)
+        if let hit = cache.object(forKey: key) { return hit }
+        let loaded = await Task.detached(priority: .userInitiated) {
+            images.loadThumbnail(named: filename, maxPixelSize: maxPixelSize)
+        }.value
+        if let loaded {
+            cache.setObject(loaded, forKey: key)
+        }
+        return loaded
+    }
+
+    func cachedThumbnail(_ filename: String, maxPixelSize: Int) -> CGImage? {
+        cache.object(forKey: thumbnailKey(filename, maxPixelSize: maxPixelSize))
+    }
+
+    private func thumbnailKey(_ filename: String, maxPixelSize: Int) -> NSString {
+        "\(filename)#thumb\(maxPixelSize)" as NSString
+    }
 }

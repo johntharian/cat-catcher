@@ -49,7 +49,11 @@ struct CatGridView: View {
             .navigationDestination(for: CatsRoute.self) { route in
                 switch route {
                 case .cat(let id):
-                    CatProfileView(catID: id, onCatRemoved: popToGrid)
+                    CatProfileView(
+                        catID: id,
+                        onCatRemoved: popToGrid,
+                        onOpenSighting: { path.append(.sighting($0)) }
+                    )
                 case .sighting(let id):
                     SightingDetailView(sightingID: id, onCatRemoved: popToGrid)
                 }

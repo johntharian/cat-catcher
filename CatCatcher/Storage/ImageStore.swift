@@ -10,6 +10,8 @@ protocol ImageStoring: AnyObject, Sendable {
     /// Downscales and saves `image` as PNG (keeping alpha); returns the new filename.
     func saveSticker(_ image: CGImage) throws -> String
     func loadImage(named: String) -> CGImage?
+    /// A decoded thumbnail whose long edge is at most `maxPixelSize`. Call off the main thread.
+    func loadThumbnail(named: String, maxPixelSize: Int) -> CGImage?
     /// Removes the file; does nothing if it doesn't exist.
     func delete(named: String)
 }
@@ -43,6 +45,18 @@ final class ImageStore: ImageStoring {
     func loadImage(named name: String) -> CGImage? {
         guard let source = CGImageSourceCreateWithURL(url(for: name) as CFURL, nil) else { return nil }
         return CGImageSourceCreateImageAtIndex(source, 0, nil)
+    }
+
+    func loadThumbnail(named name: String, maxPixelSize: Int) -> CGImage? {
+        let sourceOptions = [kCGImageSourceShouldCache: false] as CFDictionary
+        guard let source = CGImageSourceCreateWithURL(url(for: name) as CFURL, sourceOptions) else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
+            kCGImageSourceShouldCacheImmediately: true,
+        ]
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
     }
 
     func delete(named name: String) {

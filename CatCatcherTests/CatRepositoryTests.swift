@@ -28,6 +28,9 @@ private final class FailingStickerStore: ImageStoring {
     func savePhoto(_ image: CGImage) throws -> String { try wrapped.savePhoto(image) }
     func saveSticker(_ image: CGImage) throws -> String { throw StickerSaveFailed() }
     func loadImage(named name: String) -> CGImage? { wrapped.loadImage(named: name) }
+    func loadThumbnail(named name: String, maxPixelSize: Int) -> CGImage? {
+        wrapped.loadThumbnail(named: name, maxPixelSize: maxPixelSize)
+    }
     func delete(named name: String) { wrapped.delete(named: name) }
 }
 

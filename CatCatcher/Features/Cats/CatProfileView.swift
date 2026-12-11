@@ -4,19 +4,25 @@ import SwiftUI
 /// One cat: cover sticker, editable name and notes, sightings, delete.
 struct CatProfileView: View {
     let onCatRemoved: () -> Void
+    /// Called when a pin on the mini map is tapped.
+    let onOpenSighting: (UUID) -> Void
 
     @Environment(\.modelContext) private var modelContext
     /// Looked up by id so a deleted cat yields no result instead of a dead model.
     @Query private var matches: [Cat]
 
-    init(catID: UUID, onCatRemoved: @escaping () -> Void) {
+    init(catID: UUID, onCatRemoved: @escaping () -> Void, onOpenSighting: @escaping (UUID) -> Void) {
         self.onCatRemoved = onCatRemoved
+        self.onOpenSighting = onOpenSighting
         _matches = Query(filter: #Predicate<Cat> { $0.id == catID })
     }
 
     var body: some View {
         if let cat = matches.first, !cat.isDeleted {
-            CatProfileContent(cat: cat, repository: repository, onCatRemoved: onCatRemoved)
+            CatProfileContent(
+                cat: cat, repository: repository,
+                onCatRemoved: onCatRemoved, onOpenSighting: onOpenSighting
+            )
         } else {
             catsBackground.ignoresSafeArea()
         }
@@ -31,6 +37,7 @@ private struct CatProfileContent: View {
     let cat: Cat
     let repository: CatRepository
     let onCatRemoved: () -> Void
+    let onOpenSighting: (UUID) -> Void
 
     private enum Field { case name, notes }
 
@@ -58,10 +65,16 @@ private struct CatProfileContent: View {
                     .lineLimit(2...8)
                     .focused($focus, equals: .notes)
             }
-            Section {
-                MiniMapPlaceholder()
-                    .listRowBackground(Color.clear)
-                    .listRowInsets(EdgeInsets())
+            let pins = mapPins(from: cat.sightings, onlyCat: cat.id)
+            if !pins.isEmpty {
+                Section {
+                    SightingMapView(pins: pins, onSelect: onOpenSighting, interactive: false)
+                        .frame(height: 160)
+                        .clipShape(RoundedRectangle(cornerRadius: 20))
+                        .listRowBackground(Color.clear)
+                        .listRowInsets(EdgeInsets())
+                        .accessibilityLabel("Map of \(cat.displayName)'s sightings")
+                }
             }
             Section("Sightings") {
                 ForEach(sightingsNewestFirst) { sighting in

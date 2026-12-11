@@ -75,7 +75,13 @@ private struct SightingDetailContent: View {
                     .clipShape(RoundedRectangle(cornerRadius: 20))
                     .accessibilityLabel("Original photo")
 
-                MiniMapPlaceholder()
+                let pins = mapPins(from: [sighting], onlyCat: nil)
+                if !pins.isEmpty {
+                    SightingMapView(pins: pins, onSelect: { _ in }, interactive: false)
+                        .frame(height: 160)
+                        .clipShape(RoundedRectangle(cornerRadius: 20))
+                        .accessibilityLabel("Map")
+                }
             }
             .padding(20)
         }

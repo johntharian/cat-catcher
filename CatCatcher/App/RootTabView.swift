@@ -18,7 +18,7 @@ struct RootTabView: View {
             Text("Catch")
                 .tabItem { Label("Catch", systemImage: "camera.fill") }
                 .tag(AppTab.catch)
-            Text("Map")
+            MapTabView()
                 .tabItem { Label("Map", systemImage: "map.fill") }
                 .tag(AppTab.map)
         }
