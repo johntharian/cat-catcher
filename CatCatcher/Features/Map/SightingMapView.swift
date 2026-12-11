@@ -2,19 +2,22 @@ import CoreLocation
 import MapKit
 import SwiftUI
 
-/// An `MKMapView` showing each pin as its sighting's sticker, clustering nearby
-/// pins into a count badge. Fits all pins on first load (or whenever `fitID`
+/// A map showing each pin as its sighting's sticker, clustering nearby pins
+/// into a count badge. Fits all pins on first load (or whenever `fitID`
 /// changes); with no pins it centres on the user's location when interactive
 /// and location is authorized. Pins are diffed by id, so the map stays live as
-/// sightings are added, moved or deleted.
-struct SightingMapView: UIViewRepresentable {
+/// sightings are added, moved or deleted. Tapping a cluster zooms in when that
+/// splits it; otherwise it lists the cluster's sightings to choose from.
+struct SightingMapView: View {
     let pins: [MapPin]
     let onSelect: (UUID) -> Void
     let interactive: Bool
     /// Changing this refits the map to the current pins (e.g. when a filter changes).
     let fitID: AnyHashable?
 
-    @Environment(\.displayScale) private var displayScale
+    @State private var choice: ClusterChoice?
+    /// Picked in the chooser; opened once the sheet has gone, so a push isn't lost mid-dismissal.
+    @State private var pendingSelection: UUID?
 
     init(
         pins: [MapPin],
@@ -28,8 +31,47 @@ struct SightingMapView: UIViewRepresentable {
         self.fitID = fitID
     }
 
+    var body: some View {
+        StickerMapRepresentable(
+            pins: pins,
+            onSelect: onSelect,
+            onChooseFromCluster: { choice = ClusterChoice(sightingIDs: $0) },
+            interactive: interactive,
+            fitID: fitID
+        )
+        .sheet(item: $choice, onDismiss: openPendingSelection) { choice in
+            ClusterChooserSheet(sightingIDs: choice.sightingIDs) { id in
+                pendingSelection = id
+                self.choice = nil
+            }
+            .presentationDetents([.medium, .large])
+        }
+    }
+
+    private func openPendingSelection() {
+        guard let id = pendingSelection else { return }
+        pendingSelection = nil
+        onSelect(id)
+    }
+}
+
+/// The sightings in a tapped cluster that can't be split by zooming.
+struct ClusterChoice: Identifiable {
+    let id = UUID()
+    let sightingIDs: [UUID]
+}
+
+private struct StickerMapRepresentable: UIViewRepresentable {
+    let pins: [MapPin]
+    let onSelect: (UUID) -> Void
+    let onChooseFromCluster: ([UUID]) -> Void
+    let interactive: Bool
+    let fitID: AnyHashable?
+
+    @Environment(\.displayScale) private var displayScale
+
     func makeCoordinator() -> Coordinator {
-        Coordinator(onSelect: onSelect)
+        Coordinator(onSelect: onSelect, onChooseFromCluster: onChooseFromCluster, interactive: interactive)
     }
 
     func makeUIView(context: Context) -> FittingMapView {
@@ -59,6 +101,7 @@ struct SightingMapView: UIViewRepresentable {
     func updateUIView(_ mapView: FittingMapView, context: Context) {
         let coordinator = context.coordinator
         coordinator.onSelect = onSelect
+        coordinator.onChooseFromCluster = onChooseFromCluster
         coordinator.displayScale = displayScale
         let addedPins = coordinator.sync(pins, on: mapView)
 
@@ -77,6 +120,8 @@ struct SightingMapView: UIViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, MKMapViewDelegate, CLLocationManagerDelegate {
         var onSelect: (UUID) -> Void
+        var onChooseFromCluster: ([UUID]) -> Void
+        let interactive: Bool
         var displayScale: CGFloat = 3
         var hasFitted = false
         var lastFitID: AnyHashable?
@@ -87,8 +132,14 @@ struct SightingMapView: UIViewRepresentable {
         private var locationManager: CLLocationManager?
         private weak var mapView: MKMapView?
 
-        init(onSelect: @escaping (UUID) -> Void) {
+        init(
+            onSelect: @escaping (UUID) -> Void,
+            onChooseFromCluster: @escaping ([UUID]) -> Void,
+            interactive: Bool
+        ) {
             self.onSelect = onSelect
+            self.onChooseFromCluster = onChooseFromCluster
+            self.interactive = interactive
         }
 
         /// Shows the user's location while (and whenever) it's authorized; never prompts.
@@ -186,12 +237,42 @@ struct SightingMapView: UIViewRepresentable {
                 onSelect(sighting.id)
             } else if let cluster = view.annotation as? MKClusterAnnotation {
                 mapView.deselectAnnotation(cluster, animated: false)
-                // Zoom in close enough for the members to separate.
-                let coordinates = cluster.memberAnnotations.map(\.coordinate)
-                if let rect = Self.fittingRect(for: coordinates, minimumMeters: 120) {
+                let members = cluster.memberAnnotations.compactMap { $0 as? SightingAnnotation }
+                if let rect = zoomTarget(for: members, in: mapView) {
                     mapView.setVisibleMapRect(rect, edgePadding: FittingMapView.padding, animated: true)
+                } else {
+                    onChooseFromCluster(members.map(\.id))
                 }
             }
+        }
+
+        /// Where to zoom so a tapped cluster splits, or nil when zooming can't help:
+        /// the map is a fixed mini map, the members are too close to ever separate,
+        /// or the target is no closer than the current view (never zoom out).
+        private func zoomTarget(for members: [SightingAnnotation], in mapView: MKMapView) -> MKMapRect? {
+            guard interactive, members.count > 1 else { return nil }
+            let coordinates = members.map(\.coordinate)
+            guard Self.spreadInMeters(coordinates) > Self.inseparableSpreadMeters,
+                  let target = Self.fittingRect(for: coordinates, minimumMeters: 120)
+            else { return nil }
+            let visible = mapView.visibleMapRect
+            let scale = max(target.width / visible.width, target.height / visible.height)
+            return scale < 0.6 ? target : nil
+        }
+
+        /// Below this spread, 56 pt stickers overlap even at MapKit's closest zoom.
+        private static let inseparableSpreadMeters: Double = 20
+
+        /// The larger side of the members' bounding box, in meters.
+        static func spreadInMeters(_ coordinates: [CLLocationCoordinate2D]) -> Double {
+            guard let first = coordinates.first else { return 0 }
+            var rect = MKMapRect(origin: MKMapPoint(first), size: MKMapSize(width: 0, height: 0))
+            for coordinate in coordinates.dropFirst() {
+                let point = MKMapPoint(coordinate)
+                rect = rect.union(MKMapRect(x: point.x, y: point.y, width: 0, height: 0))
+            }
+            let pointsPerMeter = MKMapPointsPerMeterAtLatitude(rect.origin.coordinate.latitude)
+            return max(rect.width, rect.height) / pointsPerMeter
         }
 
         func mapView(_ mapView: MKMapView, didUpdate userLocation: MKUserLocation) {
