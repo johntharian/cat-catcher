@@ -32,7 +32,8 @@ final class LocationProvider: NSObject, ObservableObject {
     }
 
     /// The current location, or nil when denied, failed, cancelled or not found within `timeout`.
-    /// Requests permission on first use; the timeout also covers the permission prompt.
+    /// Requests permission on first use. The timeout starts now, so callers that can wait for the
+    /// prompt to be answered first (as the camera screen does) should, or a slow answer eats it.
     func currentLocation(timeout: Duration = .seconds(5)) async -> CLLocation? {
         requestPermissionIfNeeded()
         guard !Self.isDenied(authorization) else { return nil }
@@ -53,6 +54,14 @@ final class LocationProvider: NSObject, ObservableObject {
         } onCancel: {
             Task { @MainActor [weak self] in self?.resolve(id, with: nil) }
         }
+    }
+
+    /// The location services last delivered (to any app), if it is no older than `maxAge` and
+    /// accurate to within `maxAccuracy` metres. A cheap fallback when a fresh fix times out.
+    func recentLocation(maxAge: TimeInterval, maxAccuracy: CLLocationAccuracy = 100) -> CLLocation? {
+        guard Self.isAuthorized(authorization), let location = manager.location else { return nil }
+        return location.isRecent(within: maxAge) && location.horizontalAccuracy >= 0
+            && location.horizontalAccuracy <= maxAccuracy ? location : nil
     }
 
     private func resolve(_ id: UUID, with location: CLLocation?) {
@@ -98,5 +107,12 @@ extension LocationProvider: CLLocationManagerDelegate {
 
     nonisolated func locationManager(_ manager: CLLocationManager, didFailWithError error: any Error) {
         Task { @MainActor [weak self] in self?.resolveAll(with: nil) }
+    }
+}
+
+extension CLLocation {
+    /// True when this fix was taken no more than `maxAge` seconds ago.
+    func isRecent(within maxAge: TimeInterval, now: Date = .now) -> Bool {
+        now.timeIntervalSince(timestamp) <= maxAge
     }
 }

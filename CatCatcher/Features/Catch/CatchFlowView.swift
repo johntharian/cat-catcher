@@ -70,7 +70,11 @@ struct CatchFlowView: View {
                 .overlay(alignment: .topLeading) { CloseButton(action: onClose) }
         case .assign:
             AssignCatView(model: model, images: ImageStore.shared)
-                .overlay(alignment: .topLeading) { CloseButton(action: onClose) }
+                .overlay(alignment: .topLeading) {
+                    // Closing mid-save would dismiss the flow while the save still lands.
+                    CloseButton(action: onClose)
+                        .disabled(model.isSaving)
+                }
         case .saved:
             CatchProcessingView(message: "Saved!")
         }
@@ -124,6 +128,7 @@ struct CatchProcessingView: View {
 /// The round "×" that closes the catch flow.
 struct CloseButton: View {
     let action: () -> Void
+    @Environment(\.isEnabled) private var isEnabled
 
     var body: some View {
         Button(action: action) {
@@ -133,6 +138,7 @@ struct CloseButton: View {
                 .background(.thinMaterial, in: Circle())
         }
         .foregroundStyle(.primary)
+        .opacity(isEnabled ? 1 : 0.4)
         .accessibilityLabel("Close")
         .padding(.leading, 12)
         .padding(.top, 8)

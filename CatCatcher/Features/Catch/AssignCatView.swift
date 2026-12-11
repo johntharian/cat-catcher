@@ -131,8 +131,7 @@ private struct CatChip: View {
         .background(.background, in: RoundedRectangle(cornerRadius: 20))
         .task(id: cat.coverSighting?.stickerFilename) {
             guard let name = cat.coverSighting?.stickerFilename else { return }
-            let images = images
-            cover = await Task.detached { images.loadImage(named: name) }.value
+            cover = await StickerImageCache.shared.image(named: name, maxPixelSize: 288, images: images)
         }
     }
 }

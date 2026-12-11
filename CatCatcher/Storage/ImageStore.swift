@@ -42,9 +42,11 @@ final class ImageStore: ImageStoring {
         try write(image, type: .png, fileExtension: "png", options: [:])
     }
 
+    /// The full-size image, decoded now (on the calling thread) rather than lazily when first drawn.
     func loadImage(named name: String) -> CGImage? {
         guard let source = CGImageSourceCreateWithURL(url(for: name) as CFURL, nil) else { return nil }
-        return CGImageSourceCreateImageAtIndex(source, 0, nil)
+        let options = [kCGImageSourceShouldCacheImmediately: true] as CFDictionary
+        return CGImageSourceCreateImageAtIndex(source, 0, options)
     }
 
     func loadThumbnail(named name: String, maxPixelSize: Int) -> CGImage? {

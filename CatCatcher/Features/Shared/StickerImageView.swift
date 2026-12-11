@@ -3,16 +3,20 @@ import Foundation
 import SwiftUI
 
 /// Shows a stored image (sticker or photo), loaded off the main thread and cached.
+/// Pass `maxPixelSize` (about 3× the largest point size it's shown at) to decode a small
+/// thumbnail instead of the full image; omit it only where the full resolution is needed.
 struct StickerImageView: View {
     let filename: String
+    let maxPixelSize: Int?
     var images: any ImageStoring = ImageStore.shared
 
     @State private var image: CGImage?
 
-    init(filename: String, images: any ImageStoring = ImageStore.shared) {
+    init(filename: String, maxPixelSize: Int? = nil, images: any ImageStoring = ImageStore.shared) {
         self.filename = filename
+        self.maxPixelSize = maxPixelSize
         self.images = images
-        _image = State(initialValue: StickerImageCache.shared.cached(filename))
+        _image = State(initialValue: StickerImageCache.shared.cached(filename, maxPixelSize: maxPixelSize))
     }
 
     var body: some View {
@@ -29,55 +33,48 @@ struct StickerImageView: View {
             }
         }
         .task(id: filename) {
-            image = await StickerImageCache.shared.image(named: filename, images: images)
+            image = await StickerImageCache.shared.image(named: filename, maxPixelSize: maxPixelSize, images: images)
         }
     }
 }
 
-/// Decoded images by filename. Filenames are unique UUIDs, so entries never go stale.
+/// Decoded images keyed by filename and size. Filenames are unique UUIDs, so entries
+/// never go stale. Bounded by decoded bytes, so a few full-size photos can't crowd out memory.
 final class StickerImageCache: @unchecked Sendable {
     static let shared = StickerImageCache()
 
     // NSCache is thread-safe.
     private let cache: NSCache<NSString, CGImage> = {
         let cache = NSCache<NSString, CGImage>()
-        cache.countLimit = 150
+        cache.totalCostLimit = 64 * 1024 * 1024
         return cache
     }()
 
-    func cached(_ filename: String) -> CGImage? {
-        cache.object(forKey: filename as NSString)
+    /// The cached image for `filename` at `maxPixelSize` (nil: full size), if decoded already.
+    func cached(_ filename: String, maxPixelSize: Int? = nil) -> CGImage? {
+        cache.object(forKey: key(filename, maxPixelSize: maxPixelSize))
     }
 
-    func image(named filename: String, images: any ImageStoring) async -> CGImage? {
-        if let hit = cached(filename) { return hit }
-        let loaded = await Task.detached(priority: .userInitiated) {
-            images.loadImage(named: filename)
-        }.value
-        if let loaded {
-            cache.setObject(loaded, forKey: filename as NSString)
-        }
-        return loaded
-    }
-
-    /// A small decoded thumbnail (long edge ≤ `maxPixelSize`), loaded off the main thread and cached.
-    func thumbnail(named filename: String, maxPixelSize: Int, images: any ImageStoring) async -> CGImage? {
-        let key = thumbnailKey(filename, maxPixelSize: maxPixelSize)
+    /// `filename` decoded off the main thread: a thumbnail with long edge ≤ `maxPixelSize`,
+    /// or the full image when `maxPixelSize` is nil. Cached by filename and size.
+    func image(named filename: String, maxPixelSize: Int? = nil, images: any ImageStoring) async -> CGImage? {
+        let key = key(filename, maxPixelSize: maxPixelSize)
         if let hit = cache.object(forKey: key) { return hit }
         let loaded = await Task.detached(priority: .userInitiated) {
-            images.loadThumbnail(named: filename, maxPixelSize: maxPixelSize)
+            if let maxPixelSize {
+                images.loadThumbnail(named: filename, maxPixelSize: maxPixelSize)
+            } else {
+                images.loadImage(named: filename)
+            }
         }.value
         if let loaded {
-            cache.setObject(loaded, forKey: key)
+            cache.setObject(loaded, forKey: key, cost: loaded.bytesPerRow * loaded.height)
         }
         return loaded
     }
 
-    func cachedThumbnail(_ filename: String, maxPixelSize: Int) -> CGImage? {
-        cache.object(forKey: thumbnailKey(filename, maxPixelSize: maxPixelSize))
-    }
-
-    private func thumbnailKey(_ filename: String, maxPixelSize: Int) -> NSString {
-        "\(filename)#thumb\(maxPixelSize)" as NSString
+    private func key(_ filename: String, maxPixelSize: Int?) -> NSString {
+        guard let maxPixelSize else { return filename as NSString }
+        return "\(filename)#thumb\(maxPixelSize)" as NSString
     }
 }

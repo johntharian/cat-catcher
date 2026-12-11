@@ -45,7 +45,7 @@ private struct ClusterChooserRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            StickerImageView(filename: sighting.stickerFilename)
+            StickerImageView(filename: sighting.stickerFilename, maxPixelSize: 160)
                 .frame(width: 52, height: 52)
             VStack(alignment: .leading, spacing: 2) {
                 Text(sighting.cat?.displayName ?? "Unnamed")

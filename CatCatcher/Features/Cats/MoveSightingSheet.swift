@@ -31,7 +31,7 @@ struct MoveSightingSheet: View {
                         Button { pick(cat) } label: {
                             HStack(spacing: 12) {
                                 if let cover = cat.coverSighting {
-                                    StickerImageView(filename: cover.stickerFilename)
+                                    StickerImageView(filename: cover.stickerFilename, maxPixelSize: 160)
                                         .frame(width: 52, height: 52)
                                 }
                                 Text(cat.displayName)

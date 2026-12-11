@@ -57,13 +57,13 @@ final class StickerAnnotationView: MKAnnotationView {
         loadTask?.cancel()
 
         let maxPixelSize = Int((Self.size * displayScale).rounded(.up))
-        if let cached = StickerImageCache.shared.cachedThumbnail(filename, maxPixelSize: maxPixelSize) {
+        if let cached = StickerImageCache.shared.cached(filename, maxPixelSize: maxPixelSize) {
             show(cached, scale: displayScale)
             return
         }
         showPlaceholder()
         loadTask = Task { [weak self] in
-            let image = await StickerImageCache.shared.thumbnail(
+            let image = await StickerImageCache.shared.image(
                 named: filename, maxPixelSize: maxPixelSize, images: ImageStore.shared
             )
             guard let self, !Task.isCancelled, self.filename == filename, let image else { return }

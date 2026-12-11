@@ -4,9 +4,10 @@ import SwiftUI
 import UIKit
 
 /// The camera step: shows the system camera (or, when it can't, an explanation) and
-/// hands back an upright, downscaled photo together with a location fix. The fix starts
+/// hands back an upright, downscaled photo together with a location fix. An early fix starts
 /// when this screen appears, or once the location prompt is answered, so its 5 s timeout
-/// never includes the permission prompt.
+/// never includes the permission prompt. At the shutter, a missing or stale early fix is
+/// replaced by a fresh one (see `locationAtShutter`).
 struct CameraScreen: View {
     @ObservedObject var locationProvider: LocationProvider
     let onCapture: (CGImage, CLLocation?) -> Void
@@ -65,17 +66,27 @@ struct CameraScreen: View {
 
     private func handle(_ image: UIImage) {
         isPreparing = true
-        // Photo taken before the prompt was answered: start a fresh, bounded fix now.
-        let fix = locationFix ?? Task { await locationProvider.currentLocation() }
+        let earlyFix = locationFix
         Task {
             async let upright = Task.detached(priority: .userInitiated) { uprightImage(from: image) }.value
-            let location = await fix.value
+            let location = await locationAtShutter(earlyFix: earlyFix)
             guard let photo = await upright else {
                 isPreparing = false
                 return
             }
             onCapture(photo, location)
         }
+    }
+
+    /// Where the photo was taken. The early fix can be nil (cold GPS timed out before the
+    /// shutter, or the photo beat the location prompt) or minutes old if the camera stayed
+    /// open, so: use it only if it's at most 30 s old; else take a recent system location;
+    /// else a fresh fix bounded to 5 s; else a system location up to 60 s old.
+    private func locationAtShutter(earlyFix: Task<CLLocation?, Never>?) async -> CLLocation? {
+        if let early = await earlyFix?.value, early.isRecent(within: 30) { return early }
+        if let recent = locationProvider.recentLocation(maxAge: 30) { return recent }
+        if let fresh = await locationProvider.currentLocation(timeout: .seconds(5)) { return fresh }
+        return locationProvider.recentLocation(maxAge: 60)
     }
 }
 
