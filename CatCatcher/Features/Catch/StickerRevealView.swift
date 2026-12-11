@@ -8,6 +8,8 @@ struct StickerRevealView: View {
     let onNewCat: () -> Void
     let onSeenBefore: () -> Void
     let onRetake: () -> Void
+    /// Offered when the sticker is a cutout, in case the cutout is wrong; nil hides it.
+    let onUseWholePhoto: (() -> Void)?
 
     @State private var appeared = false
 
@@ -32,10 +34,15 @@ struct StickerRevealView: View {
                 Button("Seen before", action: onSeenBefore)
                     .buttonStyle(CatchButtonStyle(prominent: false))
                     .disabled(!hasCats)
-                Button("Retake", action: onRetake)
-                    .font(.headline)
-                    .foregroundStyle(.secondary)
-                    .padding(.top, 4)
+                HStack(spacing: 28) {
+                    Button("Retake", action: onRetake)
+                    if let onUseWholePhoto {
+                        Button("Use whole photo", action: onUseWholePhoto)
+                    }
+                }
+                .font(.headline)
+                .foregroundStyle(.secondary)
+                .padding(.top, 4)
             }
             .padding(.horizontal, 32)
             .padding(.bottom, 24)

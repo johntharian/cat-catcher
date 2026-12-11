@@ -58,8 +58,11 @@ struct CatchFlowView: View {
                     hasCats: !model.rankedCats().isEmpty,
                     onNewCat: { model.chooseAssign(.newCat) },
                     onSeenBefore: { model.chooseAssign(.seenBefore) },
-                    onRetake: model.retake
+                    onRetake: model.retake,
+                    onUseWholePhoto: model.isCutout ? { model.useWholePhoto() } : nil
                 )
+                // Pop the new sticker in again after switching to the whole photo.
+                .id(model.isCutout)
                 .overlay(alignment: .topLeading) { CloseButton(action: onClose) }
             }
         case .noSubject:

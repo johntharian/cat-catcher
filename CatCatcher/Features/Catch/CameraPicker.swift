@@ -4,10 +4,11 @@ import SwiftUI
 import UIKit
 
 /// The camera step: shows the system camera (or, when it can't, an explanation) and
-/// hands back an upright, downscaled photo together with the location fix that was
-/// started when this screen appeared.
+/// hands back an upright, downscaled photo together with a location fix. The fix starts
+/// when this screen appears, or once the location prompt is answered, so its 5 s timeout
+/// never includes the permission prompt.
 struct CameraScreen: View {
-    let locationProvider: LocationProvider
+    @ObservedObject var locationProvider: LocationProvider
     let onCapture: (CGImage, CLLocation?) -> Void
     let onCancel: () -> Void
 
@@ -16,7 +17,13 @@ struct CameraScreen: View {
 
     var body: some View {
         content
-            .onAppear(perform: startLocationFix)
+            .onAppear {
+                locationProvider.requestPermissionIfNeeded()
+                startLocationFixIfDecided()
+            }
+            .onChange(of: locationProvider.authorization) { _, _ in
+                startLocationFixIfDecided()
+            }
     }
 
     @ViewBuilder
@@ -48,19 +55,21 @@ struct CameraScreen: View {
         return status == .denied || status == .restricted
     }
 
-    /// Starts now, so the fix is usually ready by the time the shutter is pressed.
-    private func startLocationFix() {
-        locationProvider.requestPermissionIfNeeded()
+    /// Starts the fix early, so it's usually ready when the shutter is pressed, but only
+    /// once the user has answered the location prompt.
+    private func startLocationFixIfDecided() {
+        guard locationProvider.authorization != .notDetermined else { return }
         locationFix?.cancel()
         locationFix = Task { await locationProvider.currentLocation() }
     }
 
     private func handle(_ image: UIImage) {
         isPreparing = true
-        let fix = locationFix
+        // Photo taken before the prompt was answered: start a fresh, bounded fix now.
+        let fix = locationFix ?? Task { await locationProvider.currentLocation() }
         Task {
             async let upright = Task.detached(priority: .userInitiated) { uprightImage(from: image) }.value
-            let location = await fix?.value
+            let location = await fix.value
             guard let photo = await upright else {
                 isPreparing = false
                 return
