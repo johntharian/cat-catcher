@@ -8,6 +8,9 @@ settings:
     SWIFT_VERSION: "6.0"
     IPHONEOS_DEPLOYMENT_TARGET: "17.0"
     CODE_SIGN_STYLE: Automatic
+    # Set your 10-character Team ID here once (Xcode > Settings > Accounts). A Team chosen
+    # only in Xcode is cleared by the next `xcodegen generate`, and a different Team makes
+    # a new, empty app on the phone. See README "Install on a device".
     DEVELOPMENT_TEAM: ""
 targets:
   CatCatcher:

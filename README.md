@@ -16,8 +16,16 @@ xcodegen generate && xcodebuild test -project CatCatcher.xcodeproj -scheme CatCa
 
 ## Install on a device
 
-1. Select the `CatCatcher` target, then Signing & Capabilities, and set your Team.
-2. Change the bundle id (`dev.catcatcher.app`) if it is not unique for your account.
-3. Pick your iPhone and press Run. Free provisioning profiles last 7 days; re-run to renew.
+> **Don't lose your cats.** Every cat lives inside the app on the phone. If the app
+> won't open (free provisioning expires every 7 days), **never delete it**: plug the
+> phone in and press **Run** in Xcode again. Always use the **same bundle id**
+> (`dev.catcatcher.app`) and the **same signing Team**. A different team or bundle id
+> installs a *new, empty* app beside the old one.
+
+1. Set your Team once in `project.yml` (`DEVELOPMENT_TEAM`, your 10-character Team ID),
+   so `xcodegen generate` keeps it. Setting it only in Xcode is lost on the next generate.
+2. Keep the bundle id `dev.catcatcher.app`. Only if Xcode refuses it on the very first
+   install (before any cats exist) pick another one, and then never change it again.
+3. Pick your iPhone and press Run. Free provisioning profiles last 7 days; press Run again to renew.
 
 See `docs/device-checklist.md` for the on-device test list.

@@ -4,12 +4,17 @@ Tick each box as you go. Note anything odd next to the item.
 
 ## Installing on an iPhone
 
-1. On your Mac, run `xcodegen generate`, then open `CatCatcher.xcodeproj` in Xcode.
-2. Click the CatCatcher project, then the CatCatcher target, then **Signing & Capabilities**. Choose your **Team** (your Apple ID).
+> **Don't lose your cats.** Your cats live only inside the app. If it won't open, **never
+> delete the app**: just press **Run** in Xcode again (free provisioning expires every 7
+> days). Keep the **same bundle id** (`dev.catcatcher.app`) and the **same signing Team**
+> every time; switching either one installs a new, empty app.
+
+1. Put your Team ID in `project.yml` (`DEVELOPMENT_TEAM`) once, so `xcodegen generate` doesn't clear it. Then run `xcodegen generate` and open `CatCatcher.xcodeproj` in Xcode.
+2. Click the CatCatcher project, then the CatCatcher target, then **Signing & Capabilities**. Check the **Team** shown is yours (your Apple ID).
 3. Plug in the iPhone. On it, turn on **Settings > Privacy & Security > Developer Mode** (it restarts the phone).
 4. Pick the iPhone at the top of Xcode and press **Run**.
 
-Note: with a free Apple ID the app stops opening after 7 days; run it from Xcode again to renew. The $99/year Apple Developer Program plus TestFlight avoids this.
+Note: with a free Apple ID the app stops opening after 7 days; run it from Xcode again to renew (don't delete it). The $99/year Apple Developer Program plus TestFlight avoids this.
 
 ## First launch
 
@@ -33,7 +38,9 @@ Note: with a free Apple ID the app stops opening after 7 days; run it from Xcode
 - [ ] The cat's profile shows a pin / mini map at the right spot.
 - [ ] The place name makes sense. (iOS 26 may show a business name instead of a street; that is OK.)
 - [ ] Catch the same cat several times in one spot: the map bubble shows a number, and tapping it opens a chooser.
-- [ ] Tapping a single pin opens the sighting.
+- [ ] Tapping a single pin opens the sighting; tapping the cat's name there opens the cat.
+- [ ] Cold GPS: restart the phone, go outdoors, and catch a cat straight away. Its pin appears on the map.
+- [ ] Open a cat's profile in the Cats tab, then switch to Map and delete (or move) that cat's only sighting. Back in Cats, the app returns to the grid (no blank screen).
 
 ## Sharing
 
