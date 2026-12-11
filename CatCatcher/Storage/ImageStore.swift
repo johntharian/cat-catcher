@@ -1,0 +1,72 @@
+import CoreGraphics
+import Foundation
+import ImageIO
+import UniformTypeIdentifiers
+
+/// Stores photo and sticker images as files, referenced by filename.
+protocol ImageStoring: AnyObject, Sendable {
+    /// Downscales and saves `image` as JPEG; returns the new filename.
+    func savePhoto(_ image: CGImage) throws -> String
+    /// Downscales and saves `image` as PNG (keeping alpha); returns the new filename.
+    func saveSticker(_ image: CGImage) throws -> String
+    func loadImage(named: String) -> CGImage?
+    /// Removes the file; does nothing if it doesn't exist.
+    func delete(named: String)
+}
+
+enum ImageStoreError: Error {
+    case encodingFailed
+}
+
+final class ImageStore: ImageStoring {
+    /// Images in Application Support/Images (included in device backup).
+    static let shared = ImageStore(
+        directory: URL.applicationSupportDirectory.appendingPathComponent("Images", isDirectory: true)
+    )
+
+    let directory: URL
+
+    init(directory: URL) {
+        self.directory = directory
+    }
+
+    func savePhoto(_ image: CGImage) throws -> String {
+        try write(image, type: .jpeg, fileExtension: "jpg", options: [
+            kCGImageDestinationLossyCompressionQuality: 0.85,
+        ])
+    }
+
+    func saveSticker(_ image: CGImage) throws -> String {
+        try write(image, type: .png, fileExtension: "png", options: [:])
+    }
+
+    func loadImage(named name: String) -> CGImage? {
+        guard let source = CGImageSourceCreateWithURL(url(for: name) as CFURL, nil) else { return nil }
+        return CGImageSourceCreateImageAtIndex(source, 0, nil)
+    }
+
+    func delete(named name: String) {
+        try? FileManager.default.removeItem(at: url(for: name))
+    }
+
+    private func url(for name: String) -> URL {
+        directory.appendingPathComponent(name, isDirectory: false)
+    }
+
+    private func write(
+        _ image: CGImage, type: UTType, fileExtension: String, options: [CFString: Any]
+    ) throws -> String {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let name = "\(UUID().uuidString).\(fileExtension)"
+        let url = url(for: name)
+        guard let destination = CGImageDestinationCreateWithURL(
+            url as CFURL, type.identifier as CFString, 1, nil
+        ) else { throw ImageStoreError.encodingFailed }
+        CGImageDestinationAddImage(destination, downscaled(image), options as CFDictionary)
+        guard CGImageDestinationFinalize(destination) else {
+            try? FileManager.default.removeItem(at: url)
+            throw ImageStoreError.encodingFailed
+        }
+        return name
+    }
+}
