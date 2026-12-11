@@ -19,3 +19,5 @@ xcodegen generate && xcodebuild test -project CatCatcher.xcodeproj -scheme CatCa
 1. Select the `CatCatcher` target, then Signing & Capabilities, and set your Team.
 2. Change the bundle id (`dev.catcatcher.app`) if it is not unique for your account.
 3. Pick your iPhone and press Run. Free provisioning profiles last 7 days; re-run to renew.
+
+See `docs/device-checklist.md` for the on-device test list.

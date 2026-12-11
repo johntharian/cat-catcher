@@ -22,6 +22,7 @@ struct RootTabView: View {
                 .tabItem { Label("Map", systemImage: "map.fill") }
                 .tag(AppTab.map)
         }
+        .tint(.orange)
         .fullScreenCover(isPresented: $isCatching) {
             CatchFlowView(
                 onSaved: {
