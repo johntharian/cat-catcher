@@ -81,11 +81,17 @@ struct CameraScreen: View {
     /// Where the photo was taken. The early fix can be nil (cold GPS timed out before the
     /// shutter, or the photo beat the location prompt) or minutes old if the camera stayed
     /// open, so: use it only if it's at most 30 s old; else take a recent system location;
-    /// else a fresh fix bounded to 5 s; else a system location up to 60 s old.
+    /// else a fresh fix; else a system location up to 60 s old. The whole wait is bounded to
+    /// about 5 s: the fresh fix only gets what's left after waiting on the early one.
     private func locationAtShutter(earlyFix: Task<CLLocation?, Never>?) async -> CLLocation? {
+        let deadline = ContinuousClock.now + .seconds(5)
         if let early = await earlyFix?.value, early.isRecent(within: 30) { return early }
         if let recent = locationProvider.recentLocation(maxAge: 30) { return recent }
-        if let fresh = await locationProvider.currentLocation(timeout: .seconds(5)) { return fresh }
+        let remaining = deadline - ContinuousClock.now
+        if remaining >= .seconds(1),
+           let fresh = await locationProvider.currentLocation(timeout: remaining) {
+            return fresh
+        }
         return locationProvider.recentLocation(maxAge: 60)
     }
 }

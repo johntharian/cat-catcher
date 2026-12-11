@@ -47,6 +47,12 @@ private struct CatProfileContent: View {
     // model would let a failed save's rollback discard the edits.
     @State private var name = ""
     @State private var notes = ""
+    /// The values last loaded from or written to the cat. Only fields that differ from these
+    /// were edited here, so a stale copy of this profile (e.g. also open in the other tab)
+    /// never writes its old values over edits made elsewhere.
+    @State private var loadedName = ""
+    @State private var loadedNotes = ""
+    @State private var isOnScreen = false
     @FocusState private var focus: Field?
     @Environment(\.scenePhase) private var scenePhase
     @State private var confirmingDelete = false
@@ -99,14 +105,20 @@ private struct CatProfileContent: View {
         .scrollDismissesKeyboard(.interactively)
         .navigationTitle(cat.displayName)
         .navigationBarTitleDisplayMode(.inline)
-        .onAppear(perform: loadFields)
-        .onDisappear(perform: commitEdits)
+        .onAppear {
+            isOnScreen = true
+            loadFields()
+        }
+        .onDisappear {
+            isOnScreen = false
+            commitEdits()
+        }
         .onChange(of: focus) { old, _ in
             if old != nil { commitEdits() }
         }
         // Leaving the app mid-edit keeps no focus change, and it may be killed in the background.
         .onChange(of: scenePhase) { _, phase in
-            if phase == .background { commitEdits() }
+            if phase == .background, isOnScreen { commitEdits() }
         }
         .confirmationDialog(deletePrompt, isPresented: $confirmingDelete, titleVisibility: .visible) {
             Button("Delete", role: .destructive, action: deleteCat)
@@ -153,15 +165,24 @@ private struct CatProfileContent: View {
     private func loadFields() {
         name = cat.name ?? ""
         notes = cat.notes ?? ""
+        loadedName = name
+        loadedNotes = notes
     }
 
+    private var isDirty: Bool { name != loadedName || notes != loadedNotes }
+
+    /// Writes the fields edited here (only those), keeping the cat's current value for the other.
     private func commitEdits() {
-        guard !cat.isDeleted, cat.modelContext != nil else { return }
-        let newName = trimmedOrNil(name)
-        let newNotes = trimmedOrNil(notes)
-        guard newName != cat.name || newNotes != cat.notes else { return }
+        guard isDirty, !cat.isDeleted, cat.modelContext != nil else { return }
+        let newName = name != loadedName ? trimmedOrNil(name) : cat.name
+        let newNotes = notes != loadedNotes ? trimmedOrNil(notes) : cat.notes
         do {
-            try repository.update(cat, name: newName, notes: newNotes)
+            if newName != cat.name || newNotes != cat.notes {
+                try repository.update(cat, name: newName, notes: newNotes)
+            }
+            // Kept dirty on failure, so the edit is retried on the next commit.
+            loadedName = name
+            loadedNotes = notes
         } catch {
             errorMessage = error.localizedDescription
         }
