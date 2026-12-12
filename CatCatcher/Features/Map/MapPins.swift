@@ -8,6 +8,8 @@ struct MapPin: Identifiable, Equatable {
     let catID: UUID
     let coordinate: CLLocationCoordinate2D
     let stickerFilename: String
+    /// When the sighting was caught; groups on the map show their newest cats.
+    let capturedAt: Date
 
     static func == (lhs: MapPin, rhs: MapPin) -> Bool {
         lhs.id == rhs.id
@@ -15,6 +17,7 @@ struct MapPin: Identifiable, Equatable {
             && lhs.coordinate.latitude == rhs.coordinate.latitude
             && lhs.coordinate.longitude == rhs.coordinate.longitude
             && lhs.stickerFilename == rhs.stickerFilename
+            && lhs.capturedAt == rhs.capturedAt
     }
 }
 
@@ -29,7 +32,7 @@ func mapPins(from sightings: [Sighting], onlyCat: UUID?) -> [MapPin] {
         else { return nil }
         return MapPin(
             id: sighting.id, catID: catID, coordinate: coordinate,
-            stickerFilename: sighting.stickerFilename
+            stickerFilename: sighting.stickerFilename, capturedAt: sighting.capturedAt
         )
     }
 }

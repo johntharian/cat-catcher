@@ -2,8 +2,9 @@ import CoreLocation
 import MapKit
 import SwiftUI
 
-/// A map showing each pin as its sighting's sticker, clustering nearby pins
-/// into a count badge. Fits all pins on first load (or whenever `fitID`
+/// A map showing each pin as its sighting's sticker, grouping nearby pins
+/// into a fanned stack of their stickers with a count badge. Stickers and
+/// groups shrink as the map zooms out. Fits all pins on first load (or whenever `fitID`
 /// changes); with no pins it centres on the user's location when interactive
 /// and location is authorized. Pins are diffed by id, so the map stays live as
 /// sightings are added, moved or deleted. Tapping a cluster zooms in when that
@@ -126,6 +127,11 @@ private struct StickerMapRepresentable: UIViewRepresentable {
         var hasFitted = false
         var lastFitID: AnyHashable?
         private var centredOnUser = false
+        /// The sticker size factor last applied to the annotation views (see `StickerZoom`).
+        private var zoomFactor: CGFloat = 1
+        /// Every sticker and group view handed to the map (on screen or queued for reuse),
+        /// so a zoom can resize them all, not only the ones in view.
+        private let zoomableViews = NSHashTable<MKAnnotationView>.weakObjects()
         /// The annotations on the map, by sighting id.
         private var annotations: [UUID: SightingAnnotation] = [:]
 
@@ -172,7 +178,9 @@ private struct StickerMapRepresentable: UIViewRepresentable {
                     removed.append(annotation)
                     continue
                 }
-                if pin.stickerFilename != annotation.stickerFilename {
+                if pin.stickerFilename != annotation.stickerFilename
+                    || pin.catID != annotation.catID
+                    || pin.capturedAt != annotation.capturedAt {
                     removed.append(annotation)
                 } else if pin.coordinate.latitude != annotation.coordinate.latitude
                     || pin.coordinate.longitude != annotation.coordinate.longitude {
@@ -218,17 +226,54 @@ private struct StickerMapRepresentable: UIViewRepresentable {
                 let view = mapView.dequeueReusableAnnotationView(
                     withIdentifier: StickerAnnotationView.reuseIdentifier, for: sighting
                 )
-                (view as? StickerAnnotationView)?.showSticker(
-                    sighting.stickerFilename, displayScale: displayScale
-                )
+                if let sticker = view as? StickerAnnotationView {
+                    zoomableViews.add(sticker)
+                    sticker.setZoomFactor(currentZoomFactor(of: mapView))
+                    sticker.showSticker(sighting.stickerFilename, displayScale: displayScale)
+                }
                 return view
             }
             if annotation is MKClusterAnnotation {
-                return mapView.dequeueReusableAnnotationView(
+                let view = mapView.dequeueReusableAnnotationView(
                     withIdentifier: StickerClusterView.reuseIdentifier, for: annotation
                 )
+                if let group = view as? StickerClusterView {
+                    zoomableViews.add(group)
+                    group.displayScale = displayScale
+                    group.setZoomFactor(currentZoomFactor(of: mapView))
+                    group.showMembers()
+                }
+                return view
             }
             return nil // The user's location keeps its standard blue dot.
+        }
+
+        /// The zoom factor for the map's current span.
+        private func currentZoomFactor(of mapView: MKMapView) -> CGFloat {
+            StickerZoom.factor(forLatitudeDelta: mapView.region.span.latitudeDelta)
+        }
+
+        /// Resizes every sticker and group view once the zoom factor has changed noticeably.
+        /// Cheap enough to run on every frame of a pinch: usually it returns at the guard.
+        private func applyZoom(to mapView: MKMapView) {
+            let factor = currentZoomFactor(of: mapView)
+            guard abs(factor - zoomFactor) >= 0.01 else { return }
+            zoomFactor = factor
+            for view in zoomableViews.allObjects {
+                switch view {
+                case let sticker as StickerAnnotationView: sticker.setZoomFactor(factor)
+                case let group as StickerClusterView: group.setZoomFactor(factor)
+                default: break
+                }
+            }
+        }
+
+        func mapViewDidChangeVisibleRegion(_ mapView: MKMapView) {
+            applyZoom(to: mapView)
+        }
+
+        func mapView(_ mapView: MKMapView, regionDidChangeAnimated animated: Bool) {
+            applyZoom(to: mapView)
         }
 
         func mapView(_ mapView: MKMapView, didSelect view: MKAnnotationView) {
