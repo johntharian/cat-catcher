@@ -41,7 +41,7 @@ struct StickerRevealView: View {
                     }
                 }
                 .font(.headline)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.secondaryText)
                 .padding(.top, 4)
             }
             .padding(.horizontal, 32)

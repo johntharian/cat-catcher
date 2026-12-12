@@ -155,7 +155,7 @@ private struct NoCameraView: View {
             #if DEBUG
             Text("This device has no camera. Try the flow with a sample cat instead.")
                 .multilineTextAlignment(.center)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.secondaryText)
             Button("Use sample cat") {
                 if let url = Bundle.main.url(forResource: "SampleCat", withExtension: "jpg"),
                    let image = UIImage(contentsOfFile: url.path) {
@@ -166,7 +166,7 @@ private struct NoCameraView: View {
             #else
             Text("Cat Catcher needs a camera to catch cats.")
                 .multilineTextAlignment(.center)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.secondaryText)
             #endif
             Spacer()
         }

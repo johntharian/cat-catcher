@@ -49,9 +49,6 @@ struct CatsRouteDestination: View {
     }
 }
 
-/// The soft cream background shared by the Cats screens.
-let catsBackground = Color(red: 1.0, green: 0.97, blue: 0.93)
-
 /// The Cats tab: every cat's cover sticker, most recently seen first.
 struct CatGridView: View {
     // @Query tracks inserts and changes; the order is applied in memory by
@@ -86,7 +83,7 @@ struct CatGridView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(catsBackground.ignoresSafeArea())
+            .background(Theme.cream.ignoresSafeArea())
             .navigationTitle("Cats")
             .navigationDestination(for: CatsRoute.self) { route in
                 CatsRouteDestination(route: route, path: $path, sightingLinksToCat: false)
@@ -104,7 +101,7 @@ struct CatGridView: View {
             Text("No cats yet. Tap the camera to catch your first one.")
                 .font(.headline)
                 .multilineTextAlignment(.center)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.secondaryText)
         }
         .padding(40)
     }

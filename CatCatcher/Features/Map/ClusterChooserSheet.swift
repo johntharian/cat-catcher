@@ -30,7 +30,7 @@ struct ClusterChooserSheet: View {
                 .listRowBackground(Color.white.opacity(0.7))
             }
             .scrollContentBackground(.hidden)
-            .background(catsBackground.ignoresSafeArea())
+            .background(Theme.cream.ignoresSafeArea())
             .navigationTitle("\(sightings.count) sightings here")
             .navigationBarTitleDisplayMode(.inline)
         }
@@ -55,13 +55,13 @@ private struct ClusterChooserRow: View {
                 if let place = sighting.placeName {
                     Text(place)
                         .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.secondaryText)
                 }
             }
             Spacer(minLength: 0)
             Image(systemName: "chevron.right")
                 .font(.footnote.weight(.semibold))
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(Theme.tertiaryText)
         }
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)

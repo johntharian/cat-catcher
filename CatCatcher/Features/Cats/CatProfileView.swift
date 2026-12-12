@@ -25,7 +25,7 @@ struct CatProfileView: View {
             )
         } else {
             // Removed elsewhere (e.g. from the Map tab): leave instead of showing a blank screen.
-            catsBackground.ignoresSafeArea()
+            Theme.cream.ignoresSafeArea()
                 .onAppear(perform: onCatRemoved)
         }
     }
@@ -101,7 +101,7 @@ private struct CatProfileContent: View {
             }
         }
         .scrollContentBackground(.hidden)
-        .background(catsBackground.ignoresSafeArea())
+        .background(Theme.cream.ignoresSafeArea())
         .scrollDismissesKeyboard(.interactively)
         .navigationTitle(cat.displayName)
         .navigationBarTitleDisplayMode(.inline)
@@ -149,7 +149,7 @@ private struct CatProfileContent: View {
             if let lastSeen = cat.lastSeen {
                 Text(seenSummary(count: cat.sightings.count, lastSeen: lastSeen, now: .now))
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.secondaryText)
             }
         }
         .frame(maxWidth: .infinity)
@@ -226,7 +226,7 @@ private struct SightingRow: View {
                 if let place = sighting.placeName {
                     Text(place)
                         .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.secondaryText)
                 }
             }
             Spacer()

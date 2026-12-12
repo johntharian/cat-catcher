@@ -16,7 +16,7 @@ struct CameraDeniedView: View {
                 .font(.title2.bold())
             Text("Cat Catcher needs the camera to photograph the cats you find. You can turn it on in Settings.")
                 .multilineTextAlignment(.center)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.secondaryText)
             Button("Open Settings") {
                 if let url = URL(string: UIApplication.openSettingsURLString) {
                     openURL(url)

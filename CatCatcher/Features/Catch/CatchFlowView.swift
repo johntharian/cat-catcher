@@ -14,7 +14,7 @@ struct CatchFlowView: View {
     var body: some View {
         ZStack {
             LinearGradient(
-                colors: [Color(red: 1.0, green: 0.94, blue: 0.87), Color(red: 0.95, green: 0.97, blue: 0.93)],
+                colors: [Theme.catchGradientTop, Theme.catchGradientBottom],
                 startPoint: .top, endPoint: .bottom
             )
             .ignoresSafeArea()
@@ -96,7 +96,7 @@ private struct NoSubjectView: View {
                 .font(.title2.bold())
             Text("Try again, or keep the whole photo as the sticker.")
                 .multilineTextAlignment(.center)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.secondaryText)
             Spacer()
             VStack(spacing: 12) {
                 Button("Retake", action: onRetake)
@@ -119,7 +119,7 @@ struct CatchProcessingView: View {
                 .controlSize(.large)
             Text(message)
                 .font(.headline)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.secondaryText)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -155,7 +155,7 @@ struct CatchButtonStyle: ButtonStyle {
             .font(.headline)
             .frame(maxWidth: .infinity)
             .padding(.vertical, 16)
-            .foregroundStyle(prominent ? Color.white : Color.orange)
+            .foregroundStyle(prominent ? Color.white : Theme.accentText)
             .background(
                 RoundedRectangle(cornerRadius: 22)
                     .fill(prominent ? Color.orange : Color.orange.opacity(0.14))

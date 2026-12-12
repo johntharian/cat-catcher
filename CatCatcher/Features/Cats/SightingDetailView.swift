@@ -31,7 +31,7 @@ struct SightingDetailView: View {
             )
         } else {
             // Removed elsewhere (e.g. from another tab): close instead of showing a blank screen.
-            catsBackground.ignoresSafeArea()
+            Theme.cream.ignoresSafeArea()
                 .onAppear { dismiss() }
         }
     }
@@ -88,7 +88,7 @@ private struct SightingDetailContent: View {
                     if let place = sighting.placeName {
                         Text(place)
                             .font(.subheadline)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Theme.secondaryText)
                     }
                 }
 
@@ -108,7 +108,7 @@ private struct SightingDetailContent: View {
             }
             .padding(20)
         }
-        .background(catsBackground.ignoresSafeArea())
+        .background(Theme.cream.ignoresSafeArea())
         .navigationTitle(sighting.cat?.displayName ?? "Sighting")
         .navigationBarTitleDisplayMode(.inline)
         .confirmationDialog(

@@ -75,7 +75,7 @@ struct AssignCatView: View {
             Text("Who is it?")
                 .font(.title.bold())
             Text("Tap the cat you saw.")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.secondaryText)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 14) {
                     ForEach(cats) { cat in

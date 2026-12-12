@@ -24,7 +24,7 @@ struct MoveSightingSheet: View {
             Group {
                 if otherCats.isEmpty {
                     Text("There are no other cats yet.")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.secondaryText)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     List(otherCats) { cat in
@@ -36,14 +36,14 @@ struct MoveSightingSheet: View {
                                 }
                                 Text(cat.displayName)
                                     .font(.headline)
-                                    .foregroundStyle(.primary)
+                                    .foregroundStyle(Theme.primaryText)
                             }
                         }
                     }
                     .scrollContentBackground(.hidden)
                 }
             }
-            .background(catsBackground.ignoresSafeArea())
+            .background(Theme.cream.ignoresSafeArea())
             .navigationTitle("Move to…")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
