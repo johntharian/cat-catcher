@@ -121,6 +121,8 @@ final class SyncEngine {
         if let owner = backend.currentUserID {
             plan = SyncPlanner.plan(local: local, remoteCats: remoteCats, remoteSightings: remoteSightings, ownerID: owner)
             if plan.isEmpty {
+                // Nothing left to send, so there is no outstanding "can't reach" to show.
+                isReachable = true
                 publish(local: local, pending: [], failed: [])
                 return
             }
@@ -131,7 +133,7 @@ final class SyncEngine {
             owner = try await backend.ensureSession()
         } catch {
             let offline = Self.isTransportError(error)
-            if offline { isReachable = false }
+            isReachable = !offline
             // Without a session nothing could be checked, so every cat that may need sending failed.
             let unsent = plan.isEmpty ? Set(local.map(\.id)) : Set(plan.map(\.catID))
             publish(local: local, pending: [], failed: unsent)
@@ -140,6 +142,7 @@ final class SyncEngine {
         }
         // Records from an earlier session (e.g. after "Delete my public data") are ignored by
         // the planner; drop them so they don't linger.
+        isReachable = true
         removeRecords(notOwnedBy: owner, in: context)
         plan = SyncPlanner.plan(local: local, remoteCats: remoteCats, remoteSightings: remoteSightings, ownerID: owner)
         publish(local: local, pending: Set(plan.map(\.catID)), failed: [])
@@ -158,6 +161,9 @@ final class SyncEngine {
                 if Self.isTransportError(error) {
                     hadTransportFailure = true
                     isReachable = false
+                } else {
+                    // The server answered (with a rejection), so it is reachable.
+                    isReachable = true
                 }
             }
         }
