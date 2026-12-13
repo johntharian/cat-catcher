@@ -63,7 +63,7 @@ Needs `Config/Supabase.xcconfig` filled in and the setup in `docs/supabase-setup
 
 - [ ] Share a cat to the public map: it says it is shared and the cat shows on the public map.
 - [ ] On a second device, the shared cat appears on the public map.
-- [ ] The pin is blurred: it sits roughly 300 m away from where you really caught the cat (not on the exact spot).
+- [ ] The pin is blurred: it sits on a cell centre, not your exact spot, and nearby catches land on the same pin.
 - [ ] Airplane mode: the app still opens, your own cats are all there, and the public map shows a gentle error or empty state instead of crashing.
 - [ ] Turn airplane mode off: the public map loads again.
 - [ ] Settings > **Delete my public data**: confirm, then the cat disappears from the public map on the second device. Your own cats in the Cats tab are untouched.

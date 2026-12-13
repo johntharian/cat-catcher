@@ -30,7 +30,7 @@ xcodegen generate && xcodebuild test -project CatCatcher.xcodeproj -scheme CatCa
 
 ## Public map
 
-Cat Catcher can share cats you choose on a public map that other people with the app can see. It is off for every cat until you pick it. Shared sightings are blurred by about 300 m, so nobody sees the exact spot. There is no sign-in. To remove everything you shared, go to **Settings → Delete my public data**.
+Cat Catcher can share cats you choose on a public map that other people with the app can see. It is off for every cat until you pick it. Shared sightings are blurred by about 300 m, so nobody sees the exact spot. Your notes and exact locations never leave the phone. There is no sign-in. To remove everything you shared, go to **Settings → Delete my public data**.
 
 Deleting the app loses the link to the cats you shared (there is no account to get it back), so use **Delete my public data** first if you want them gone.
 
