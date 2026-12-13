@@ -74,6 +74,13 @@ private struct CatProfileContent: View {
                     .lineLimit(2...8)
                     .focused($focus, equals: .notes)
             }
+            if PublicBackend.isConfigured {
+                Section {
+                    PublicToggle(cat: cat)
+                } footer: {
+                    Text("Notes are never shared.")
+                }
+            }
             let pins = mapPins(from: cat.sightings, onlyCat: cat.id)
             if !pins.isEmpty {
                 Section {

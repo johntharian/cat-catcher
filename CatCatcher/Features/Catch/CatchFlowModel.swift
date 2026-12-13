@@ -24,6 +24,9 @@ final class CatchFlowModel {
     private(set) var isSaving = false
     /// The cat created or updated by the last save.
     private(set) var savedCat: Cat?
+    /// Set by the share gate's Share button. Applied to the saved cat only after the local
+    /// save succeeded; it can never make the save fail.
+    var makePublic = false
 
     private let stickerMaker: StickerMaker
     private let repository: CatRepository
@@ -119,6 +122,9 @@ final class CatchFlowModel {
         return rankCatsForSeenBefore(cats, near: location)
     }
 
+    /// The photo's exact coordinate, for the share preview (which only draws its blurred cell).
+    var coordinate: CLLocationCoordinate2D? { location?.coordinate }
+
     // MARK: - Helpers
 
     private func save(_ write: (SightingDraft) throws -> Cat) async throws {
@@ -135,8 +141,23 @@ final class CatchFlowModel {
             longitude: location?.coordinate.longitude,
             placeName: await resolvedPlaceName()
         )
-        savedCat = try write(draft)
+        let cat = try write(draft)
+        if makePublic { makeCatPublic(cat) }
+        savedCat = cat
         step = .saved
+    }
+
+    /// Best effort: if this extra save fails, the cat simply stays private.
+    private func makeCatPublic(_ cat: Cat) {
+        guard !cat.isPublic, let context = cat.modelContext else { return }
+        cat.isPublic = true
+        do {
+            try context.save()
+        } catch {
+            cat.isPublic = false
+            return
+        }
+        SyncEngine.shared.kick()
     }
 
     private func startPlaceNameLookup(for location: CLLocation?) {

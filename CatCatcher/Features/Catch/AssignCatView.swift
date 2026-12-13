@@ -62,6 +62,7 @@ struct AssignCatView: View {
                 .lineLimit(2...5)
                 .padding(14)
                 .background(.background, in: RoundedRectangle(cornerRadius: 16))
+            publicToggle
             Button(model.isSaving ? "Saving…" : "Save") {
                 save { try await model.saveAsNewCat(name: name, notes: notes) }
             }
@@ -76,6 +77,7 @@ struct AssignCatView: View {
                 .font(.title.bold())
             Text("Tap the cat you saw.")
                 .foregroundStyle(Theme.secondaryText)
+            publicToggle
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 14) {
                     ForEach(cats) { cat in
@@ -92,6 +94,21 @@ struct AssignCatView: View {
             if model.isSaving {
                 ProgressView()
             }
+        }
+    }
+
+    /// "Show on public map": the gate runs now, and the choice is applied after the save.
+    @ViewBuilder
+    private var publicToggle: some View {
+        if PublicBackend.isConfigured {
+            PublicToggle(
+                makePublic: Binding(get: { model.makePublic }, set: { model.makePublic = $0 }),
+                preview: {
+                    PublicSharePreview(stickers: model.sticker.map { [.image($0)] } ?? [], coordinate: model.coordinate)
+                }
+            )
+            .padding(14)
+            .background(.background, in: RoundedRectangle(cornerRadius: 16))
         }
     }
 
