@@ -58,6 +58,8 @@ final class CatchFlowModel {
         capturedAt = .now
         sticker = nil
         isCutout = false
+        // A share is confirmed for one photo; a new photo starts private.
+        makePublic = false
         startPlaceNameLookup(for: location)
         step = .processing
 
@@ -77,6 +79,7 @@ final class CatchFlowModel {
         guard let photo else { return }
         sticker = wholePhotoSticker(from: photo)
         isCutout = false
+        makePublic = false
         step = .reveal
     }
 
@@ -87,6 +90,7 @@ final class CatchFlowModel {
         location = nil
         sticker = nil
         isCutout = false
+        makePublic = false
         step = .camera
     }
 

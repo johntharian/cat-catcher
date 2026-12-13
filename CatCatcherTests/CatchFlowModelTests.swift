@@ -130,6 +130,22 @@ private func solidImage(width: Int, height: Int) -> CGImage {
         #expect(model.sticker == nil)
     }
 
+    @Test func newPhotoNeverKeepsAnEarlierShare() async {
+        let model = makeModel(.subject)
+        await model.photoTaken(photo, at: here)
+        model.makePublic = true
+        model.retake()
+        #expect(!model.makePublic)
+
+        model.makePublic = true
+        await model.photoTaken(photo, at: here)
+        #expect(!model.makePublic)
+
+        model.makePublic = true
+        model.useWholePhoto()
+        #expect(!model.makePublic)
+    }
+
     @Test func chooseAssignGoesToAssignInThatMode() async {
         let model = makeModel(.subject)
         await model.photoTaken(photo, at: here)
