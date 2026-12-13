@@ -24,6 +24,14 @@ enum PlaceNamer {
         }
     }
 
+    /// The neighbourhood (`subLocality`), else the locality, or nil. Shares `placeName`'s failure handling.
+    static func areaName(for location: CLLocation) async -> String? {
+        guard let placemark = try? await CLGeocoder().reverseGeocodeLocation(location).first else {
+            return nil
+        }
+        return (placemark.subLocality?.nilIfEmpty ?? placemark.locality?.nilIfEmpty)
+    }
+
     @available(iOS 26, *)
     private static func mapKitPlaceName(for location: CLLocation) async -> String? {
         guard let request = MKReverseGeocodingRequest(location: location),
