@@ -6,62 +6,6 @@ extension Notification.Name {
     static let publicOwnerUnblocked = Notification.Name("publicOwnerUnblocked")
 }
 
-/// "Delete my public data": removes everything this person has on the public map server, then
-/// makes every local cat private again. Local cats and sightings are never deleted.
-@MainActor
-enum PublicDataDeletion {
-    enum Failure: Error {
-        /// The server delete worked but this phone couldn't save its own changes.
-        case localSaveFailed(any Error)
-    }
-
-    /// The sync engine is suspended for the whole delete so it can't re-upload a cat or write
-    /// records halfway through. The server goes first, while the session and records still
-    /// exist: if it fails, nothing on this phone changes and the engine carries on as before.
-    /// Only after it succeeds are the cats made private, the records dropped and the profile
-    /// forgotten. With no public cats left, the resumed engine creates no new session.
-    ///
-    /// Without a session (never shared or viewed) there's nothing on the server, so no session
-    /// is created and only this phone's flags are cleared.
-    static func run(in context: ModelContext, store: (any PublicStore)?) async throws {
-        let engine = SyncEngine.shared
-        await engine.suspend()
-        do {
-            try await store?.deleteMyData()
-        } catch {
-            engine.resume()
-            throw error
-        }
-        do {
-            try forgetLocally(in: context)
-        } catch {
-            // Left suspended: resuming with cats still public would upload them again under a
-            // new session. Trying again finishes the local part (the server part is a no-op now).
-            throw Failure.localSaveFailed(error)
-        }
-        engine.resume()
-    }
-
-    private static func forgetLocally(in context: ModelContext) throws {
-        do {
-            for cat in try context.fetch(FetchDescriptor<Cat>(predicate: #Predicate { $0.isPublic })) {
-                cat.isPublic = false
-            }
-            for record in try context.fetch(FetchDescriptor<RemoteCatRecord>()) {
-                context.delete(record)
-            }
-            for record in try context.fetch(FetchDescriptor<RemoteSightingRecord>()) {
-                context.delete(record)
-            }
-            try context.save()
-        } catch {
-            context.rollback()
-            throw error
-        }
-        PublicProfile.forgetLocally()
-    }
-}
-
 /// Settings for the public map, reached from the gear in the Cats tab: the display name,
 /// blocked people, and "Delete my public data".
 struct SettingsView: View {
@@ -264,7 +208,7 @@ struct SettingsView: View {
             } catch PublicDataDeletion.Failure.localSaveFailed {
                 notice = Notice(
                     title: "Couldn't finish deleting",
-                    message: "Your public data was removed from the public map, but this phone couldn't update your cats. Please try again."
+                    message: "Your public data was removed from the public map. This phone will finish making your cats private shortly."
                 )
             } catch where PublicProfile.isUnreachable(error) {
                 notice = Notice(

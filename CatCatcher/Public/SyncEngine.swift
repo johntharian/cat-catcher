@@ -89,6 +89,7 @@ final class SyncEngine {
         }
     }
 
+    /// Not re-entrant: one caller at a time (only "Delete my public data" uses it).
     /// Stops syncing until `resume()`, e.g. while "Delete my public data" runs, so no run can
     /// re-upload a cat or write records mid-delete. Cancels any pending kick and retry, cancels
     /// the run in progress and returns once it has ended.
@@ -119,6 +120,16 @@ final class SyncEngine {
         context.autosaveEnabled = false
         runContextID = ObjectIdentifier(context)
         defer { runContextID = nil }
+
+        // A "Delete my public data" whose local part didn't save (possibly before a relaunch):
+        // finish it before anything else. Until it saves, nothing is sent and no session is made.
+        if PublicDataDeletion.isResetPending {
+            do {
+                try PublicDataDeletion.resetLocally(in: context)
+            } catch {
+                return
+            }
+        }
 
         let local: [LocalPublicCat]
         let remoteCats: [RemoteCatSnapshot]
