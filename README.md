@@ -28,4 +28,14 @@ xcodegen generate && xcodebuild test -project CatCatcher.xcodeproj -scheme CatCa
    install (before any cats exist) pick another one, and then never change it again.
 3. Pick your iPhone and press Run. Free provisioning profiles last 7 days; press Run again to renew.
 
+## Public map
+
+Cat Catcher can share cats you choose on a public map that other people with the app can see. It is off for every cat until you pick it. Shared sightings are blurred by about 300 m, so nobody sees the exact spot. There is no sign-in. To remove everything you shared, go to **Settings → Delete my public data**.
+
+Deleting the app loses the link to the cats you shared (there is no account to get it back), so use **Delete my public data** first if you want them gone.
+
+One-time setup, in the Supabase dashboard: follow `docs/supabase-setup.md`.
+
+The app reads the Supabase anon key from `Config/Supabase.xcconfig`. That file is gitignored, so copy `Config/Supabase.example.xcconfig` to `Config/Supabase.xcconfig` and paste your key in. Without it the app works exactly as before, with the public features hidden.
+
 See `docs/device-checklist.md` for the on-device test list.

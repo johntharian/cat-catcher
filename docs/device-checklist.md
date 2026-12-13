@@ -56,3 +56,15 @@ Note: with a free Apple ID the app stops opening after 7 days; run it from Xcode
 ## Persistence
 
 - [ ] Force-quit the app and reopen it: all cats and sightings are still there.
+
+## Public map
+
+Needs `Config/Supabase.xcconfig` filled in and the setup in `docs/supabase-setup.md` done. Use a second device (or a friend's phone) for the "see it" checks.
+
+- [ ] Share a cat to the public map: it says it is shared and the cat shows on the public map.
+- [ ] On a second device, the shared cat appears on the public map.
+- [ ] The pin is blurred: it sits roughly 300 m away from where you really caught the cat (not on the exact spot).
+- [ ] Airplane mode: the app still opens, your own cats are all there, and the public map shows a gentle error or empty state instead of crashing.
+- [ ] Turn airplane mode off: the public map loads again.
+- [ ] Settings > **Delete my public data**: confirm, then the cat disappears from the public map on the second device. Your own cats in the Cats tab are untouched.
+- [ ] Without `Config/Supabase.xcconfig`, the app works as before and the public features are hidden.
