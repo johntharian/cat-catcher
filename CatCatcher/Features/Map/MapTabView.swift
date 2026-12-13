@@ -2,11 +2,15 @@ import SwiftData
 import SwiftUI
 
 /// The Map tab: every located sighting pinned as its sticker, with a one-cat filter.
+/// When the public map is configured, other people's public cats in view are added
+/// (ringed); the one-cat filter shows only that cat.
 struct MapTabView: View {
     @Query private var sightings: [Sighting]
     @Query private var cats: [Cat]
     @State private var path: [CatsRoute] = []
     @State private var catFilter: UUID?
+    /// Other people's pins; nil when the public map isn't configured (the map is then as v1).
+    @State private var feed = PublicMapFeed.make()
 
     /// The filtered cat, if it still exists.
     private var filteredCat: Cat? {
@@ -21,17 +25,23 @@ struct MapTabView: View {
 
     var body: some View {
         let onlyCat = filteredCat?.id
-        let pins = mapPins(from: sightings, onlyCat: onlyCat)
+        let ownPins = mapPins(from: sightings, onlyCat: onlyCat)
+        let pins = ownPins + othersPins(showing: onlyCat, ownSightingIDs: Set(sightings.map(\.id)))
         NavigationStack(path: $path) {
             SightingMapView(
                 pins: pins,
-                onSelect: { path.append(.sighting($0)) },
-                fitID: onlyCat
+                onSelect: open,
+                fitID: onlyCat,
+                onRegionChange: feed.map { feed in { feed.regionChanged($0) } }
             )
             .ignoresSafeArea(edges: .horizontal)
             .overlay(alignment: .bottom) {
                 if pins.isEmpty { emptyHint }
             }
+            .overlay(alignment: .top) {
+                if onlyCat == nil, feed?.unreachable == true { unreachableNote }
+            }
+            .animation(.easeInOut(duration: 0.25), value: feed?.unreachable)
             .navigationTitle(filteredCat?.displayName ?? "Map")
             .navigationBarTitleDisplayMode(.inline)
             .toolbarBackground(.visible, for: .navigationBar)
@@ -40,7 +50,13 @@ struct MapTabView: View {
             }
             // Same screens as the Cats tab; a sighting's cat name opens the cat from here.
             .navigationDestination(for: CatsRoute.self) { route in
-                CatsRouteDestination(route: route, path: $path, sightingLinksToCat: true)
+                CatsRouteDestination(
+                    route: route, path: $path, sightingLinksToCat: true,
+                    onBlockedOwner: { owner in
+                        feed?.hideOwner(owner)
+                        feed?.refresh()
+                    }
+                )
             }
         }
         .fontDesign(.rounded)
@@ -49,6 +65,32 @@ struct MapTabView: View {
         .onChange(of: filteredCat == nil) { _, missing in
             if missing { catFilter = nil }
         }
+    }
+
+    /// Other people's pins, unless one of your cats is filtered. Never your own sightings,
+    /// even if the server sent one (e.g. from an earlier session): those come from local data.
+    private func othersPins(showing onlyCat: UUID?, ownSightingIDs: Set<UUID>) -> [MapPin] {
+        guard onlyCat == nil, let feed else { return [] }
+        return feed.pins.filter { !ownSightingIDs.contains($0.id) }
+    }
+
+    private func open(_ pin: MapPin) {
+        if pin.isOthers, let owner = pin.ownerID {
+            path.append(.publicCat(ownerID: owner, catID: pin.catID))
+        } else {
+            path.append(.sighting(pin.id))
+        }
+    }
+
+    private var unreachableNote: some View {
+        Label("Can't reach the public map right now", systemImage: "wifi.slash")
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(Theme.secondaryText)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .background(.regularMaterial, in: Capsule())
+            .padding(.top, 8)
+            .transition(.opacity)
     }
 
     private var filterMenu: some View {

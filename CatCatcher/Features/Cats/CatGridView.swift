@@ -6,6 +6,8 @@ import SwiftUI
 enum CatsRoute: Hashable {
     case cat(UUID)
     case sighting(UUID)
+    /// Another person's public cat (read-only), opened from the Map tab.
+    case publicCat(ownerID: UUID, catID: UUID)
 }
 
 /// The screen for a `CatsRoute`, shared by the Cats and Map navigation stacks.
@@ -15,6 +17,8 @@ struct CatsRouteDestination: View {
     /// Whether a sighting's cat name opens that cat's profile. Off in the Cats tab,
     /// where a sighting is only ever reached from its cat's profile.
     let sightingLinksToCat: Bool
+    /// Called after the person blocks another cat's owner (the cat's screen has closed).
+    var onBlockedOwner: ((UUID) -> Void)? = nil
 
     var body: some View {
         switch route {
@@ -30,6 +34,13 @@ struct CatsRouteDestination: View {
                 onCatRemoved: { path.removeAll() },
                 onOpenCat: catLink
             )
+        case .publicCat(let ownerID, let catID):
+            PublicCatView(ownerID: ownerID, catID: catID) { blocked in
+                if let index = path.lastIndex(of: route) {
+                    path.removeSubrange(index...)
+                }
+                onBlockedOwner?(blocked)
+            }
         }
     }
 

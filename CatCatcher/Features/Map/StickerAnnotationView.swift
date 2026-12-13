@@ -9,14 +9,47 @@ final class SightingAnnotation: NSObject, MKAnnotation {
     let stickerFilename: String
     let capturedAt: Date
     @objc dynamic var coordinate: CLLocationCoordinate2D
+    /// The pin this annotation was made from (at its first coordinate; see `pin`).
+    private let original: MapPin
 
     init(pin: MapPin) {
         id = pin.id
         catID = pin.catID
         stickerFilename = pin.stickerFilename
         capturedAt = pin.capturedAt
+        original = pin
         coordinate = pin.coordinate
     }
+
+    /// The pin this annotation shows, at its current coordinate.
+    var pin: MapPin { original.moved(to: coordinate) }
+
+    /// Another person's public sighting.
+    var isOthers: Bool { original.isOthers }
+
+    /// Where this sighting's sticker comes from.
+    var sticker: StickerSource {
+        original.isOthers ? .remote(original.remoteStickerURL) : .file(stickerFilename)
+    }
+}
+
+extension MapPin {
+    /// This pin at another coordinate.
+    func moved(to coordinate: CLLocationCoordinate2D) -> MapPin {
+        MapPin(
+            id: id, catID: catID, coordinate: coordinate,
+            stickerFilename: stickerFilename, capturedAt: capturedAt,
+            isOthers: isOthers, remoteStickerURL: remoteStickerURL, ownerID: ownerID,
+            catName: catName, ownerName: ownerName, areaName: areaName
+        )
+    }
+}
+
+/// Where a map sticker's image comes from: a local file, or the public map server
+/// (nil when the server gave no sticker, which shows the placeholder).
+enum StickerSource: Hashable {
+    case file(String)
+    case remote(URL?)
 }
 
 /// How big stickers are drawn for the map's zoom: full size at street level,
@@ -38,42 +71,62 @@ enum StickerZoom {
 }
 
 /// Loads a sticker thumbnail into an image view, ignoring results that arrive after
-/// the view has moved on to another sticker (or been reused).
+/// the view has moved on to another sticker (or been reused). Other people's
+/// stickers get a thin white ring.
 @MainActor
 private final class StickerSlot {
-    let imageView = UIImageView()
-    private(set) var filename: String?
+    let imageView = RingedImageView(frame: .zero)
+    private(set) var source: StickerSource?
     private var loadTask: Task<Void, Never>?
 
     init() {
         imageView.contentMode = .scaleAspectFit
     }
 
-    func show(_ filename: String, displayScale: CGFloat) {
-        guard filename != self.filename else { return }
-        self.filename = filename
+    func show(_ source: StickerSource, displayScale: CGFloat) {
+        guard source != self.source else { return }
+        self.source = source
         loadTask?.cancel()
+        loadTask = nil
 
         let maxPixelSize = StickerAnnotationView.thumbnailPixelSize(displayScale: displayScale)
-        if let cached = StickerImageCache.shared.cached(filename, maxPixelSize: maxPixelSize) {
-            show(cached, scale: displayScale)
-            return
-        }
-        showPlaceholder()
-        loadTask = Task { [weak self] in
-            let image = await StickerImageCache.shared.image(
-                named: filename, maxPixelSize: maxPixelSize, images: ImageStore.shared
-            )
-            guard let self, !Task.isCancelled, self.filename == filename, let image else { return }
-            self.show(image, scale: displayScale)
+        switch source {
+        case .file(let filename):
+            imageView.showsRing = false
+            if let cached = StickerImageCache.shared.cached(filename, maxPixelSize: maxPixelSize) {
+                show(cached, scale: displayScale)
+                return
+            }
+            showPlaceholder()
+            loadTask = Task { [weak self] in
+                let image = await StickerImageCache.shared.image(
+                    named: filename, maxPixelSize: maxPixelSize, images: ImageStore.shared
+                )
+                guard let self, !Task.isCancelled, self.source == source, let image else { return }
+                self.show(image, scale: displayScale)
+            }
+        case .remote(let url):
+            imageView.showsRing = true
+            if let url, let cached = RemoteImageLoader.shared.cached(url, maxPixelSize: maxPixelSize) {
+                show(cached, scale: displayScale)
+                return
+            }
+            showPlaceholder()
+            guard let url else { return }
+            loadTask = Task { [weak self] in
+                let image = await RemoteImageLoader.shared.image(at: url, maxPixelSize: maxPixelSize)
+                guard let self, !Task.isCancelled, self.source == source, let image else { return }
+                self.show(image, scale: displayScale)
+            }
         }
     }
 
     func reset() {
         loadTask?.cancel()
         loadTask = nil
-        filename = nil
+        source = nil
         imageView.image = nil
+        imageView.showsRing = false
     }
 
     private func show(_ image: CGImage, scale: CGFloat) {
@@ -86,6 +139,50 @@ private final class StickerSlot {
         imageView.image = UIImage(systemName: "cat.fill", withConfiguration: config)?
             .withRenderingMode(.alwaysTemplate)
         imageView.tintColor = UIColor.systemOrange.withAlphaComponent(0.35)
+    }
+}
+
+/// A sticker image view that can draw a thin white ring around itself, marking
+/// another person's cat. The ring follows the view's size (zoom) and rotation (groups).
+private final class RingedImageView: UIImageView {
+    private let ring = CAShapeLayer()
+
+    var showsRing = false {
+        didSet {
+            guard showsRing != oldValue else { return }
+            ring.isHidden = !showsRing
+            setNeedsLayout()
+        }
+    }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        ring.fillColor = UIColor.white.withAlphaComponent(0.3).cgColor
+        ring.strokeColor = UIColor.white.cgColor
+        ring.isHidden = true
+        layer.insertSublayer(ring, at: 0)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard showsRing else { return }
+        let side = min(bounds.width, bounds.height)
+        let lineWidth = max(1.5, (side * 0.045).rounded(.toNearestOrAwayFromZero))
+        let inset = lineWidth / 2
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        ring.lineWidth = lineWidth
+        ring.frame = bounds
+        ring.path = UIBezierPath(
+            ovalIn: CGRect(x: bounds.midX - side / 2, y: bounds.midY - side / 2, width: side, height: side)
+                .insetBy(dx: inset, dy: inset)
+        ).cgPath
+        CATransaction.commit()
     }
 }
 
@@ -137,9 +234,15 @@ final class StickerAnnotationView: MKAnnotationView {
         slot.imageView.frame = bounds
     }
 
-    /// Shows `filename`'s sticker, decoded as a thumbnail for `displayScale`.
-    func showSticker(_ filename: String, displayScale: CGFloat) {
-        slot.show(filename, displayScale: displayScale)
+    /// Shows the sighting's sticker, decoded as a thumbnail for `displayScale`;
+    /// another person's sticker is ringed.
+    func showSticker(_ sticker: StickerSource, displayScale: CGFloat) {
+        slot.show(sticker, displayScale: displayScale)
+        if case .remote = sticker {
+            accessibilityLabel = "Someone else's cat sighting"
+        } else {
+            accessibilityLabel = "Cat sighting"
+        }
     }
 
     override func prepareForReuse() {
@@ -213,7 +316,7 @@ final class StickerClusterView: MKAnnotationView {
         // Back to front: the newest pick is drawn last, on top, in the middle.
         for (index, slot) in slots.enumerated() {
             if index < picked.count {
-                slot.show(picked[picked.count - 1 - index].stickerFilename, displayScale: displayScale)
+                slot.show(picked[picked.count - 1 - index].sticker, displayScale: displayScale)
                 slot.imageView.isHidden = false
             } else {
                 slot.reset()

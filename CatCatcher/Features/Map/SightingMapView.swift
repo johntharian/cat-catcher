@@ -9,40 +9,49 @@ import SwiftUI
 /// and location is authorized. Pins are diffed by id, so the map stays live as
 /// sightings are added, moved or deleted. Tapping a cluster zooms in when that
 /// splits it; otherwise it lists the cluster's sightings to choose from.
+///
+/// Other people's pins (`MapPin.isOthers`) are drawn with a white ring and group with
+/// your own. Fitting and centring only ever look at your own pins, so the public layer
+/// arriving never moves the map.
 struct SightingMapView: View {
     let pins: [MapPin]
-    let onSelect: (UUID) -> Void
+    let onSelect: (MapPin) -> Void
     let interactive: Bool
     /// Changing this refits the map to the current pins (e.g. when a filter changes).
     let fitID: AnyHashable?
+    /// Called with the visible rect when the map settles after moving or zooming.
+    let onRegionChange: ((MKMapRect) -> Void)?
 
     @State private var choice: ClusterChoice?
     /// Picked in the chooser; opened once the sheet has gone, so a push isn't lost mid-dismissal.
-    @State private var pendingSelection: UUID?
+    @State private var pendingSelection: MapPin?
 
     init(
         pins: [MapPin],
-        onSelect: @escaping (UUID) -> Void,
+        onSelect: @escaping (MapPin) -> Void,
         interactive: Bool = true,
-        fitID: AnyHashable? = nil
+        fitID: AnyHashable? = nil,
+        onRegionChange: ((MKMapRect) -> Void)? = nil
     ) {
         self.pins = pins
         self.onSelect = onSelect
         self.interactive = interactive
         self.fitID = fitID
+        self.onRegionChange = onRegionChange
     }
 
     var body: some View {
         StickerMapRepresentable(
             pins: pins,
             onSelect: onSelect,
-            onChooseFromCluster: { choice = ClusterChoice(sightingIDs: $0) },
+            onChooseFromCluster: { choice = ClusterChoice(pins: $0) },
+            onRegionChange: onRegionChange,
             interactive: interactive,
             fitID: fitID
         )
         .sheet(item: $choice, onDismiss: openPendingSelection) { choice in
-            ClusterChooserSheet(sightingIDs: choice.sightingIDs) { id in
-                pendingSelection = id
+            ClusterChooserSheet(pins: choice.pins) { pin in
+                pendingSelection = pin
                 self.choice = nil
             }
             .presentationDetents([.medium, .large])
@@ -50,22 +59,23 @@ struct SightingMapView: View {
     }
 
     private func openPendingSelection() {
-        guard let id = pendingSelection else { return }
+        guard let pin = pendingSelection else { return }
         pendingSelection = nil
-        onSelect(id)
+        onSelect(pin)
     }
 }
 
 /// The sightings in a tapped cluster that can't be split by zooming.
 struct ClusterChoice: Identifiable {
     let id = UUID()
-    let sightingIDs: [UUID]
+    let pins: [MapPin]
 }
 
 private struct StickerMapRepresentable: UIViewRepresentable {
     let pins: [MapPin]
-    let onSelect: (UUID) -> Void
-    let onChooseFromCluster: ([UUID]) -> Void
+    let onSelect: (MapPin) -> Void
+    let onChooseFromCluster: ([MapPin]) -> Void
+    let onRegionChange: ((MKMapRect) -> Void)?
     let interactive: Bool
     let fitID: AnyHashable?
 
@@ -103,15 +113,18 @@ private struct StickerMapRepresentable: UIViewRepresentable {
         let coordinator = context.coordinator
         coordinator.onSelect = onSelect
         coordinator.onChooseFromCluster = onChooseFromCluster
+        coordinator.onRegionChange = onRegionChange
         coordinator.displayScale = displayScale
-        let addedPins = coordinator.sync(pins, on: mapView)
+        let addedOwnPins = coordinator.sync(pins, on: mapView)
 
         // Refit for a changed filter, and for pins caught while the map was offscreen
         // (e.g. on another tab), so new catches are in view when the map is next shown.
+        // Only your own pins count: other people's follow the map, not the other way round.
         let needsFit = !coordinator.hasFitted
             || fitID != coordinator.lastFitID
-            || (addedPins && mapView.window == nil)
-        if needsFit, let rect = Coordinator.fittingRect(for: pins.map(\.coordinate)) {
+            || (addedOwnPins && mapView.window == nil)
+        let ownCoordinates = pins.filter { !$0.isOthers }.map(\.coordinate)
+        if needsFit, let rect = Coordinator.fittingRect(for: ownCoordinates) {
             mapView.fit(rect, animated: coordinator.hasFitted)
             coordinator.hasFitted = true
             coordinator.lastFitID = fitID
@@ -120,8 +133,9 @@ private struct StickerMapRepresentable: UIViewRepresentable {
 
     @MainActor
     final class Coordinator: NSObject, MKMapViewDelegate, CLLocationManagerDelegate {
-        var onSelect: (UUID) -> Void
-        var onChooseFromCluster: ([UUID]) -> Void
+        var onSelect: (MapPin) -> Void
+        var onChooseFromCluster: ([MapPin]) -> Void
+        var onRegionChange: ((MKMapRect) -> Void)?
         let interactive: Bool
         var displayScale: CGFloat = 3
         var hasFitted = false
@@ -139,8 +153,8 @@ private struct StickerMapRepresentable: UIViewRepresentable {
         private weak var mapView: MKMapView?
 
         init(
-            onSelect: @escaping (UUID) -> Void,
-            onChooseFromCluster: @escaping ([UUID]) -> Void,
+            onSelect: @escaping (MapPin) -> Void,
+            onChooseFromCluster: @escaping ([MapPin]) -> Void,
             interactive: Bool
         ) {
             self.onSelect = onSelect
@@ -166,7 +180,7 @@ private struct StickerMapRepresentable: UIViewRepresentable {
         }
 
         /// Adds, moves and removes annotations so the map matches `pins`.
-        /// Returns whether any pin was added.
+        /// Returns whether any of your own pins was added.
         @discardableResult
         func sync(_ pins: [MapPin], on mapView: MKMapView) -> Bool {
             let wanted = Dictionary(pins.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -178,9 +192,8 @@ private struct StickerMapRepresentable: UIViewRepresentable {
                     removed.append(annotation)
                     continue
                 }
-                if pin.stickerFilename != annotation.stickerFilename
-                    || pin.catID != annotation.catID
-                    || pin.capturedAt != annotation.capturedAt {
+                // Anything but a move (sticker, cat, date, or public details) re-adds the pin.
+                if pin.moved(to: annotation.coordinate) != annotation.pin {
                     removed.append(annotation)
                 } else if pin.coordinate.latitude != annotation.coordinate.latitude
                     || pin.coordinate.longitude != annotation.coordinate.longitude {
@@ -197,7 +210,7 @@ private struct StickerMapRepresentable: UIViewRepresentable {
             }
             if !removed.isEmpty { mapView.removeAnnotations(removed) }
             if !added.isEmpty { mapView.addAnnotations(added) }
-            return !added.isEmpty
+            return added.contains { !$0.isOthers }
         }
 
         /// The map rect covering `coordinates`, at least `minimumMeters` across; nil when there are none.
@@ -229,7 +242,7 @@ private struct StickerMapRepresentable: UIViewRepresentable {
                 if let sticker = view as? StickerAnnotationView {
                     zoomableViews.add(sticker)
                     sticker.setZoomFactor(currentZoomFactor(of: mapView))
-                    sticker.showSticker(sighting.stickerFilename, displayScale: displayScale)
+                    sticker.showSticker(sighting.sticker, displayScale: displayScale)
                 }
                 return view
             }
@@ -274,19 +287,20 @@ private struct StickerMapRepresentable: UIViewRepresentable {
 
         func mapView(_ mapView: MKMapView, regionDidChangeAnimated animated: Bool) {
             applyZoom(to: mapView)
+            onRegionChange?(mapView.visibleMapRect)
         }
 
         func mapView(_ mapView: MKMapView, didSelect view: MKAnnotationView) {
             if let sighting = view.annotation as? SightingAnnotation {
                 mapView.deselectAnnotation(sighting, animated: false)
-                onSelect(sighting.id)
+                onSelect(sighting.pin)
             } else if let cluster = view.annotation as? MKClusterAnnotation {
                 mapView.deselectAnnotation(cluster, animated: false)
                 let members = cluster.memberAnnotations.compactMap { $0 as? SightingAnnotation }
                 if let rect = zoomTarget(for: members, in: mapView) {
                     mapView.setVisibleMapRect(rect, edgePadding: FittingMapView.padding, animated: true)
                 } else {
-                    onChooseFromCluster(members.map(\.id))
+                    onChooseFromCluster(members.map(\.pin))
                 }
             }
         }
@@ -322,7 +336,8 @@ private struct StickerMapRepresentable: UIViewRepresentable {
 
         func mapView(_ mapView: MKMapView, didUpdate userLocation: MKUserLocation) {
             // With nothing to show yet, start where the user is.
-            guard !hasFitted, !centredOnUser, annotations.isEmpty, let location = userLocation.location
+            guard !hasFitted, !centredOnUser, !annotations.values.contains(where: { !$0.isOthers }),
+                  let location = userLocation.location
             else { return }
             centredOnUser = true
             mapView.setRegion(

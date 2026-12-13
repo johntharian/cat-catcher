@@ -84,7 +84,7 @@ private struct CatProfileContent: View {
             let pins = mapPins(from: cat.sightings, onlyCat: cat.id)
             if !pins.isEmpty {
                 Section {
-                    SightingMapView(pins: pins, onSelect: onOpenSighting, interactive: false)
+                    SightingMapView(pins: pins, onSelect: { onOpenSighting($0.id) }, interactive: false)
                         .frame(height: 160)
                         .clipShape(RoundedRectangle(cornerRadius: 20))
                         .listRowBackground(Color.clear)
