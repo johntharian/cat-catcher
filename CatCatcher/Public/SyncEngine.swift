@@ -36,6 +36,8 @@ final class SyncEngine {
     @ObservationIgnored private var saveObserver: (any NSObjectProtocol)?
     /// The context the current run writes records through; its own saves don't trigger a kick.
     @ObservationIgnored private var runContextID: ObjectIdentifier?
+    /// True between `suspend()` and `resume()`: no run starts, and kicks are ignored.
+    @ObservationIgnored private var isSuspended = false
 
     private static let retryDelay: Duration = .seconds(60)
 
@@ -61,7 +63,7 @@ final class SyncEngine {
 
     /// Schedules a sync in 1 s (restarting the wait on each call). Never throws.
     func kick() {
-        guard store != nil else { return }
+        guard store != nil, !isSuspended else { return }
         debounceTask?.cancel()
         debounceTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(1))
@@ -72,6 +74,7 @@ final class SyncEngine {
 
     /// One run at a time; a kick during a run causes exactly one more run afterwards.
     private func runOrQueue() {
+        guard !isSuspended else { return }
         if runTask != nil {
             rerunRequested = true
             return
@@ -81,9 +84,32 @@ final class SyncEngine {
             repeat {
                 rerunRequested = false
                 await runOnce()
-            } while rerunRequested
+            } while rerunRequested && !isSuspended
             runTask = nil
         }
+    }
+
+    /// Stops syncing until `resume()`, e.g. while "Delete my public data" runs, so no run can
+    /// re-upload a cat or write records mid-delete. Cancels any pending kick and retry, cancels
+    /// the run in progress and returns once it has ended.
+    func suspend() async {
+        isSuspended = true
+        debounceTask?.cancel()
+        debounceTask = nil
+        retryTask?.cancel()
+        retryTask = nil
+        rerunRequested = false
+        if let runTask {
+            runTask.cancel()
+            await runTask.value
+        }
+    }
+
+    /// Ends `suspend()` and syncs again (after the usual debounce).
+    func resume() {
+        guard isSuspended else { return }
+        isSuspended = false
+        kick()
     }
 
     private func runOnce() async {
@@ -150,6 +176,8 @@ final class SyncEngine {
         var failed: Set<UUID> = []
         var hadTransportFailure = false
         for action in plan {
+            // Suspended mid-run (cancelled): stop before the next server call.
+            if Task.isCancelled { break }
             // A sighting can't go up under a cat that failed to go up.
             if case .uploadSighting = action, failed.contains(action.catID) { continue }
             do {
@@ -255,6 +283,7 @@ final class SyncEngine {
 
     private func scheduleRetry() {
         retryTask?.cancel()
+        guard !isSuspended else { return }
         retryTask = Task { [weak self] in
             try? await Task.sleep(for: Self.retryDelay)
             guard !Task.isCancelled else { return }

@@ -86,6 +86,12 @@ final class PublicMapFeed {
         pins.removeAll { $0.ownerID == ownerID }
     }
 
+    /// Lets `ownerID`'s pins back in (after an unblock in Settings) and fetches again.
+    func showOwner(_ ownerID: UUID) {
+        guard blockedOwners.remove(ownerID) != nil else { return }
+        refresh()
+    }
+
     private func schedule(after delay: Duration) {
         guard let rect = lastRect else { return }
         guard isActive else {

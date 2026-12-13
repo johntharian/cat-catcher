@@ -78,6 +78,9 @@ struct MapTabView: View {
             if missing { catFilter = nil }
         }
         .onChange(of: scenePhase) { updateFeedActivity() }
+        .onReceive(NotificationCenter.default.publisher(for: .publicOwnerUnblocked)) { note in
+            if let owner = note.object as? UUID { feed?.showOwner(owner) }
+        }
     }
 
     /// Other people's pins, unless one of your cats is filtered. Never your own sightings,

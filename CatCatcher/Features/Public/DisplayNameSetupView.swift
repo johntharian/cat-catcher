@@ -38,6 +38,16 @@ enum PublicProfile {
         error is URLError || (error as NSError).domain == NSURLErrorDomain
     }
 
+    /// Forgets everything this phone keeps about the public profile: the display name, the
+    /// accepted community rules and the session the profile was saved under. Used after
+    /// "Delete my public data", so the next share starts the gate from the beginning.
+    static func forgetLocally() {
+        let defaults = UserDefaults.standard
+        defaults.removeObject(forKey: "publicDisplayName")
+        defaults.removeObject(forKey: "acceptedCommunityRules")
+        defaults.removeObject(forKey: savedForOwnerKey)
+    }
+
     static func availability(of displayName: String) async throws -> Bool {
         guard let store = SupabasePublicStore.shared else { return true }
         return try await store.displayNameAvailable(displayName)

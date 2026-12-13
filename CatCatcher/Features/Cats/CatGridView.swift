@@ -67,6 +67,7 @@ struct CatGridView: View {
     @Query private var cats: [Cat]
     /// Owned by RootTabView so a finished catch can return to the grid.
     @Binding var path: [CatsRoute]
+    @State private var showingSettings = false
 
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 14), count: 3)
 
@@ -96,6 +97,20 @@ struct CatGridView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Theme.cream.ignoresSafeArea())
             .navigationTitle("Cats")
+            .toolbar {
+                // Settings only hold public map options, so there's nothing to show without it.
+                if PublicBackend.isConfigured {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button {
+                            showingSettings = true
+                        } label: {
+                            Image(systemName: "gearshape")
+                        }
+                        .accessibilityLabel("Settings")
+                    }
+                }
+            }
+            .sheet(isPresented: $showingSettings) { SettingsView() }
             .navigationDestination(for: CatsRoute.self) { route in
                 CatsRouteDestination(route: route, path: $path, sightingLinksToCat: false)
             }
