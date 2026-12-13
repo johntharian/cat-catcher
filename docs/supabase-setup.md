@@ -54,12 +54,14 @@ See recent reports:
 ```sql
 select r.created_at, r.reason, c.name, p.display_name, r.owner_id, r.cat_id, c.hidden
 from reports r
-join public_cats c on c.owner_id = r.owner_id and c.id = r.cat_id
-join profiles p on p.id = r.owner_id
+left join public_cats c on c.owner_id = r.owner_id and c.id = r.cat_id
+left join profiles p on p.id = r.owner_id
 order by r.created_at desc;
 ```
 
-Three reports from different people hide a cat automatically.
+Three reports from different people hide a cat automatically. Reports are kept even if the
+owner deletes the cat (`name` is then empty above), so deleting and re-sharing the same cat
+brings it back hidden.
 
 **Hide a cat by hand:**
 
@@ -67,7 +69,8 @@ Three reports from different people hide a cat automatically.
 update public_cats set hidden = true where owner_id = '<owner_id>' and id = '<cat_id>';
 ```
 
-**Unhide a cat** (and clear its reports so it is not hidden again by the next report):
+**Unhide a cat.** First delete its reports: while three or more remain, the cat is hidden
+again the next time it is reported or re-shared.
 
 ```sql
 delete from reports where owner_id = '<owner_id>' and cat_id = '<cat_id>';

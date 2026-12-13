@@ -85,6 +85,26 @@ create trigger profiles_protect_banned
   before insert or update on public.profiles
   for each row execute function public.profiles_protect_banned();
 
+-- Clients may not read `banned`: column-level select grant without it. Policies and the
+-- map RPC check bans through this security definer helper instead. Clients must select
+-- explicit profile columns (not `*`) and write profiles with `returning: .minimal` or an
+-- explicit select of (id, display_name, created_at).
+create or replace function public.is_banned(uid uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select coalesce((select p.banned from public.profiles p where p.id = uid), false);
+$$;
+
+revoke all on function public.is_banned(uuid) from public, anon;
+grant execute on function public.is_banned(uuid) to authenticated;
+
+revoke select on public.profiles from anon, authenticated;
+grant select (id, display_name, created_at) on public.profiles to authenticated;
+
 -- ---------------------------------------------------------------------------
 -- public_cats
 -- ---------------------------------------------------------------------------
@@ -108,10 +128,7 @@ create policy "public_cats readable" on public.public_cats
     owner_id = (select auth.uid())
     or (
       not hidden
-      and not exists (
-        select 1 from public.profiles p
-        where p.id = public_cats.owner_id and p.banned
-      )
+      and not public.is_banned(owner_id)
     )
   );
 
@@ -131,8 +148,32 @@ create policy "public_cats delete own" on public.public_cats
   for delete to authenticated
   using (owner_id = (select auth.uid()));
 
+-- True when at least three distinct people reported this cat. Reports outlive the cat
+-- (no FK to public_cats), so deleting and re-creating a cat keeps it hidden.
+-- plpgsql so the body is not checked before `reports` exists below.
+create or replace function public.cat_is_reported(cat_owner uuid, cat uuid)
+returns boolean
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+begin
+  return (
+    select count(distinct r.reporter_id) >= 3
+    from public.reports r
+    where r.owner_id = cat_owner and r.cat_id = cat
+  );
+end;
+$$;
+
+revoke all on function public.cat_is_reported(uuid, uuid) from public, anon;
+-- The protect-hidden trigger runs as the app's role, so it needs execute.
+grant execute on function public.cat_is_reported(uuid, uuid) to authenticated;
+
 -- The app can never set or change `hidden`; only moderation (dashboard) and the report
--- trigger (security definer, so not an API role) can.
+-- trigger (security definer, so not an API role) can. A new row starts hidden if the
+-- cat already has enough reports.
 create or replace function public.public_cats_protect_hidden()
 returns trigger
 language plpgsql
@@ -141,7 +182,7 @@ as $$
 begin
   if public.is_api_client() then
     if tg_op = 'INSERT' then
-      new.hidden := false;
+      new.hidden := public.cat_is_reported(new.owner_id, new.id);
     else
       new.hidden := old.hidden;
     end if;
@@ -228,9 +269,12 @@ create table if not exists public.reports (
     constraint reports_reason_check
     check (reason in ('Not a cat', 'Inappropriate', 'Shows private information', 'Other')),
   created_at timestamptz not null default now(),
-  constraint reports_one_per_reporter unique (reporter_id, owner_id, cat_id),
-  foreign key (owner_id, cat_id) references public.public_cats (owner_id, id) on delete cascade
+  -- No foreign key to public_cats: reports outlive the cat on purpose (see cat_is_reported).
+  constraint reports_one_per_reporter unique (reporter_id, owner_id, cat_id)
 );
+
+-- Earlier drafts of this file had a cascading FK here; drop it on re-run.
+alter table public.reports drop constraint if exists reports_owner_id_cat_id_fkey;
 
 alter table public.reports enable row level security;
 
@@ -242,6 +286,11 @@ create policy "reports insert own" on public.reports
   with check (
     reporter_id = (select auth.uid())
     and owner_id <> (select auth.uid())
+    -- Only cats the reporter can currently see (subject to public_cats RLS).
+    and exists (
+      select 1 from public.public_cats c
+      where c.owner_id = reports.owner_id and c.id = reports.cat_id
+    )
   );
 
 -- Three distinct reporters hide the cat.
@@ -252,6 +301,8 @@ security definer
 set search_path = ''
 as $$
 begin
+  -- Serialise reports on the same cat so concurrent inserts can't both miss the threshold.
+  perform pg_advisory_xact_lock(hashtextextended(new.owner_id::text || '/' || new.cat_id::text, 0));
   if (
     select count(distinct r.reporter_id)
     from public.reports r
@@ -348,7 +399,7 @@ as $$
         && extensions.st_makeenvelope(min_lon, min_lat, max_lon, max_lat, 4326)
     and s.owner_id <> auth.uid()
     and not c.hidden
-    and not p.banned
+    and not public.is_banned(s.owner_id)
     and not exists (
       select 1 from public.blocks b
       where b.blocker_id = auth.uid() and b.blocked_id = s.owner_id
