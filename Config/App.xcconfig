@@ -1,0 +1,9 @@
+// Committed base settings for the CatCatcher app target (Debug and Release).
+// Public map backend. The anon key is not committed: copy Supabase.example.xcconfig
+// to Supabase.xcconfig (gitignored) and paste the key there. Without that file the
+// app still builds and the public map features stay switched off.
+// In xcconfig `//` starts a comment, so the URL is written with `$()` between the slashes.
+SUPABASE_URL = https:/$()/tbzfnxhtlnaszynvrskd.supabase.co
+SUPABASE_ANON_KEY =
+
+#include? "Supabase.xcconfig"
