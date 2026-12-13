@@ -30,4 +30,17 @@ struct LocationBlurTests {
         #expect(once.latitude == twice.latitude)
         #expect(once.longitude == twice.longitude)
     }
+
+    @Test func fetchRectSnapsOutwardToGrid() {
+        let rect = GeoRect(minLatitude: 12.97163, minLongitude: 77.59461, maxLatitude: 12.98817, maxLongitude: 77.60052)
+        let snapped = rect.snappedOutward()
+        #expect(snapped.minLatitude <= rect.minLatitude && snapped.minLongitude <= rect.minLongitude)
+        #expect(snapped.maxLatitude >= rect.maxLatitude && snapped.maxLongitude >= rect.maxLongitude)
+        #expect(abs(snapped.minLatitude - 12.97) < 1e-9 && abs(snapped.maxLatitude - 12.99) < 1e-9)
+        #expect(abs(snapped.minLongitude - 77.59) < 1e-9 && abs(snapped.maxLongitude - 77.61) < 1e-9)
+
+        let edge = GeoRect(minLatitude: 89.995, minLongitude: 179.995, maxLatitude: 89.999, maxLongitude: -179.995).snappedOutward()
+        #expect(edge.maxLatitude == 90)
+        #expect(edge.crossesAntimeridian)
+    }
 }

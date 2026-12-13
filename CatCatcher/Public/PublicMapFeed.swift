@@ -134,7 +134,8 @@ final class PublicMapFeed {
         }
     }
 
-    /// The area to fetch: `rect` grown by a fifth on each side, as degrees.
+    /// The area to fetch: `rect` grown by a fifth on each side, as degrees, then snapped outward
+    /// to a 0.01° grid so the request never carries an exact point.
     static func geoRect(for rect: MKMapRect) -> GeoRect {
         var padded = rect.insetBy(dx: -rect.width * 0.2, dy: -rect.height * 0.2)
         // Keep it within the poles; across the antimeridian GeoRect wraps the longitudes.
@@ -142,7 +143,7 @@ final class PublicMapFeed {
         let minY = max(padded.minY, world.minY)
         let maxY = min(padded.maxY, world.maxY)
         padded = MKMapRect(x: padded.minX, y: minY, width: min(padded.width, world.width), height: maxY - minY)
-        return GeoRect(region: MKCoordinateRegion(padded))
+        return GeoRect(region: MKCoordinateRegion(padded)).snappedOutward()
     }
 
     /// A timed retry: like `refresh()`, but keeps the back-off.

@@ -33,6 +33,27 @@ struct GeoRect: Equatable, Sendable {
 
     var crossesAntimeridian: Bool { minLongitude > maxLongitude }
 
+    /// Grown outward to whole multiples of `step` degrees (never shrunk), so the edges and centre
+    /// sent to the server say nothing exact about where the map is looking (e.g. the person's
+    /// location or one of their private sightings).
+    func snappedOutward(step: Double = 0.01) -> GeoRect {
+        let cells = 1 / step
+        let down = { (value: Double) in (value * cells).rounded(.down) / cells }
+        let up = { (value: Double) in (value * cells).rounded(.up) / cells }
+        var snapped = GeoRect(
+            minLatitude: max(down(minLatitude), -90),
+            minLongitude: max(down(minLongitude), -180),
+            maxLatitude: min(up(maxLatitude), 90),
+            maxLongitude: min(up(maxLongitude), 180)
+        )
+        // Across the antimeridian, growing both sides can make them meet: that is the whole world.
+        if crossesAntimeridian, snapped.minLongitude <= snapped.maxLongitude {
+            snapped.minLongitude = -180
+            snapped.maxLongitude = 180
+        }
+        return snapped
+    }
+
     /// Wraps a longitude into [-180, 180).
     static func wrapped(_ longitude: Double) -> Double {
         var lon = (longitude + 180).truncatingRemainder(dividingBy: 360)
