@@ -9,6 +9,14 @@ struct AssignCatView: View {
     @State private var notes = ""
     @State private var cats: [Cat] = []
     @State private var saveError: String?
+    /// Seen before with "Show on public map" on: the picked private cat, confirmed before saving.
+    @State private var confirmingCat: Cat?
+    /// The cat being confirmed, kept after `confirmingCat` clears so the dismissal can save it.
+    @State private var pendingCat: Cat?
+    /// Whether the confirm sheet ended with Share; read when it has gone away.
+    @State private var confirmedShare = false
+    /// The cat to save privately after its share was cancelled, once the person has been told.
+    @State private var savingPrivately: Cat?
 
     var body: some View {
         VStack(spacing: 20) {
@@ -48,6 +56,29 @@ struct AssignCatView: View {
         } message: {
             Text(saveError ?? "")
         }
+        .sheet(item: $confirmingCat, onDismiss: finishConfirm) { cat in
+            ShareConfirmSheet(
+                preview: sharePreview(adding: cat),
+                onShare: {
+                    confirmedShare = true
+                    confirmingCat = nil
+                },
+                onCancel: { confirmingCat = nil }
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Theme.cream.ignoresSafeArea())
+            .fontDesign(.rounded)
+            .tint(.orange)
+        }
+        .alert(
+            "Saving privately",
+            isPresented: Binding(get: { savingPrivately != nil }, set: { if !$0 { savingPrivately = nil } }),
+            presenting: savingPrivately
+        ) { cat in
+            Button("OK") { saveSighting(of: cat) }
+        } message: { cat in
+            Text("\(cat.displayName) stays off the public map. You can share it later from its profile.")
+        }
     }
 
     private var newCatForm: some View {
@@ -81,9 +112,7 @@ struct AssignCatView: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 14) {
                     ForEach(cats) { cat in
-                        Button {
-                            save { try await model.saveAsSighting(of: cat) }
-                        } label: {
+                        Button { pick(cat) } label: {
                             CatChip(cat: cat, images: images)
                         }
                         .buttonStyle(.plain)
@@ -103,6 +132,8 @@ struct AssignCatView: View {
         if PublicBackend.isConfigured {
             PublicToggle(
                 makePublic: Binding(get: { model.makePublic }, set: { model.makePublic = $0 }),
+                // Seen before: the cat isn't known yet, so its share is confirmed when it's picked.
+                confirmsLater: model.assignMode == .seenBefore,
                 preview: {
                     PublicSharePreview(stickers: model.sticker.map { [.image($0)] } ?? [], coordinate: model.coordinate)
                 }
@@ -110,6 +141,46 @@ struct AssignCatView: View {
             .padding(14)
             .background(.background, in: RoundedRectangle(cornerRadius: 16))
         }
+    }
+
+    /// A private cat with "Show on public map" on is confirmed first, showing all its stickers,
+    /// since sharing it publishes its earlier sightings too. Public cats need no confirmation.
+    private func pick(_ cat: Cat) {
+        guard !model.isSaving, confirmingCat == nil else { return }
+        if model.makePublic, !cat.isPublic {
+            confirmedShare = false
+            pendingCat = cat
+            confirmingCat = cat
+        } else {
+            saveSighting(of: cat)
+        }
+    }
+
+    /// Runs once the confirm sheet has gone, so the flow never closes under it.
+    private func finishConfirm() {
+        guard let cat = pendingCat else { return }
+        pendingCat = nil
+        if confirmedShare {
+            saveSighting(of: cat)
+        } else {
+            model.makePublic = false
+            savingPrivately = cat
+        }
+    }
+
+    private func saveSighting(of cat: Cat) {
+        save { try await model.saveAsSighting(of: cat) }
+    }
+
+    /// The new sticker first, then the cat's stickers newest first; the map uses the new spot,
+    /// else the cat's latest located sighting.
+    private func sharePreview(adding cat: Cat) -> PublicSharePreview {
+        let newestFirst = cat.sightings.sorted { $0.capturedAt > $1.capturedAt }
+        let new: [PublicSharePreview.Sticker] = model.sticker.map { [.image($0)] } ?? []
+        return PublicSharePreview(
+            stickers: new + newestFirst.map { .file($0.stickerFilename) },
+            coordinate: model.coordinate ?? newestFirst.lazy.compactMap(\.coordinate).first
+        )
     }
 
     private func save(_ action: @escaping () async throws -> Void) {

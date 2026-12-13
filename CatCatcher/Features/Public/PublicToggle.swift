@@ -7,12 +7,14 @@ import SwiftUI
 /// profile → `ShareConfirmSheet`. Only Share there turns it on; any cancel leaves it off.
 /// - `PublicToggle(cat:)` (cat profile) sets `cat.isPublic`, saves, kicks the sync, and shows
 ///   the sync status. Turning it off asks "Remove from public map?" first.
-/// - `PublicToggle(makePublic:preview:)` (catch flow) only sets the binding; the catch flow
-///   applies it after the local save.
+/// - `PublicToggle(makePublic:preview:confirmsLater:)` (catch flow) only sets the binding; the
+///   catch flow applies it after the local save. With `confirmsLater` (Seen before, where the cat
+///   isn't known yet) the gate stops after the profile and the caller shows `ShareConfirmSheet`
+///   for the picked cat before saving.
 struct PublicToggle: View {
     private enum Mode {
         case cat(Cat)
-        case catchFlow(makePublic: Binding<Bool>, preview: () -> PublicSharePreview)
+        case catchFlow(makePublic: Binding<Bool>, preview: () -> PublicSharePreview, confirmsLater: Bool)
     }
 
     private let mode: Mode
@@ -21,8 +23,8 @@ struct PublicToggle: View {
         mode = .cat(cat)
     }
 
-    init(makePublic: Binding<Bool>, preview: @escaping () -> PublicSharePreview) {
-        mode = .catchFlow(makePublic: makePublic, preview: preview)
+    init(makePublic: Binding<Bool>, confirmsLater: Bool = false, preview: @escaping () -> PublicSharePreview) {
+        mode = .catchFlow(makePublic: makePublic, preview: preview, confirmsLater: confirmsLater)
     }
 
     @Environment(\.modelContext) private var modelContext
@@ -41,10 +43,13 @@ struct PublicToggle: View {
     private var content: some View {
         VStack(alignment: .leading, spacing: 4) {
             Toggle(isOn: Binding(get: { isOn || isGating }, set: { $0 ? turnOn() : turnOff() })) {
-                Label {
-                    Text("Show on public map").foregroundStyle(Theme.primaryText)
-                } icon: {
-                    Image(systemName: "globe.europe.africa.fill").foregroundStyle(.orange)
+                // An HStack, not a Label: List rows restyle a Label's icon to the text colour.
+                HStack(spacing: 12) {
+                    Image(systemName: "globe.europe.africa.fill")
+                        .foregroundStyle(.orange)
+                        .accessibilityHidden(true)
+                    Text("Show on public map")
+                        .foregroundStyle(Theme.primaryText)
                 }
             }
             .tint(.orange)
@@ -59,6 +64,7 @@ struct PublicToggle: View {
         .sheet(isPresented: $isGating) {
             ShareGateView(
                 preview: makePreview(),
+                confirmsLater: confirmsLater,
                 onShare: share,
                 onFailed: { note = failureNote($0) }
             )
@@ -77,10 +83,14 @@ struct PublicToggle: View {
         }
     }
 
+    private var confirmsLater: Bool {
+        if case .catchFlow(_, _, true) = mode { true } else { false }
+    }
+
     private var isOn: Bool {
         switch mode {
         case .cat(let cat): cat.isPublic
-        case .catchFlow(let makePublic, _): makePublic.wrappedValue
+        case .catchFlow(let makePublic, _, _): makePublic.wrappedValue
         }
     }
 
@@ -111,7 +121,7 @@ struct PublicToggle: View {
         switch mode {
         case .cat(let cat):
             if cat.isPublic { confirmingRemove = true }
-        case .catchFlow(let makePublic, _):
+        case .catchFlow(let makePublic, _, _):
             // Nothing has been shared yet, so there is nothing to confirm.
             makePublic.wrappedValue = false
         }
@@ -122,7 +132,7 @@ struct PublicToggle: View {
         note = nil
         switch mode {
         case .cat: setCatPublic(true)
-        case .catchFlow(let makePublic, _): makePublic.wrappedValue = true
+        case .catchFlow(let makePublic, _, _): makePublic.wrappedValue = true
         }
         isGating = false
     }
@@ -149,7 +159,7 @@ struct PublicToggle: View {
                 stickers: newestFirst.map { .file($0.stickerFilename) },
                 coordinate: newestFirst.lazy.compactMap(\.coordinate).first
             )
-        case .catchFlow(_, let preview):
+        case .catchFlow(_, let preview, _):
             return preview()
         }
     }
@@ -159,6 +169,8 @@ struct PublicToggle: View {
 /// Dismissing it any way but Share leaves the cat private.
 private struct ShareGateView: View {
     let preview: PublicSharePreview
+    /// Ends the gate once the profile is saved, without the confirm step (the caller confirms later).
+    let confirmsLater: Bool
     let onShare: () -> Void
     /// Called with a short problem when the server profile couldn't be saved.
     let onFailed: (String) -> Void
@@ -193,7 +205,7 @@ private struct ShareGateView: View {
                 case .name(let message):
                     DisplayNameSetupView(
                         initialMessage: message,
-                        onSaved: { stage = .confirm },
+                        onSaved: reachConfirm,
                         onFailed: onFailed
                     )
                 case .problem(let text):
@@ -222,6 +234,10 @@ private struct ShareGateView: View {
         }
     }
 
+    private func reachConfirm() {
+        if confirmsLater { onShare() } else { stage = .confirm }
+    }
+
     private func advance() {
         if !acceptedRules {
             stage = .rules
@@ -238,13 +254,13 @@ private struct ShareGateView: View {
     private func saveStoredProfile() async {
         do {
             try await PublicProfile.save(displayName: displayName)
-            stage = .confirm
+            reachConfirm()
         } catch PublicStoreError.displayNameTaken {
             stage = .name(message: "That name is taken")
         } catch where PublicProfile.isUnreachable(error) {
             if PublicProfile.isSavedForCurrentSession {
                 // The profile already exists for this session; the share waits in the sync queue.
-                stage = .confirm
+                reachConfirm()
             } else {
                 onFailed("Can't reach the public map right now.")
                 stage = .problem("Can't reach the public map right now")

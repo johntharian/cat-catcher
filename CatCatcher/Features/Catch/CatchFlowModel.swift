@@ -92,6 +92,8 @@ final class CatchFlowModel {
 
     func chooseAssign(_ mode: AssignMode) {
         guard sticker != nil else { return }
+        // Each mode confirms sharing its own way, so a choice made in one never carries over.
+        if mode != assignMode { makePublic = false }
         assignMode = mode
         step = .assign
     }
