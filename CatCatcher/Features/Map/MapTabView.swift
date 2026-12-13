@@ -11,6 +11,9 @@ struct MapTabView: View {
     @State private var catFilter: UUID?
     /// Other people's pins; nil when the public map isn't configured (the map is then as v1).
     @State private var feed = PublicMapFeed.make()
+    /// Whether the map itself is on screen (not another tab, not under a pushed screen).
+    @State private var mapIsVisible = false
+    @Environment(\.scenePhase) private var scenePhase
 
     /// The filtered cat, if it still exists.
     private var filteredCat: Cat? {
@@ -42,6 +45,15 @@ struct MapTabView: View {
                 if onlyCat == nil, feed?.unreachable == true { unreachableNote }
             }
             .animation(.easeInOut(duration: 0.25), value: feed?.unreachable)
+            // The public layer only fetches while the map is on screen and the app is active.
+            .onAppear {
+                mapIsVisible = true
+                updateFeedActivity()
+            }
+            .onDisappear {
+                mapIsVisible = false
+                updateFeedActivity()
+            }
             .navigationTitle(filteredCat?.displayName ?? "Map")
             .navigationBarTitleDisplayMode(.inline)
             .toolbarBackground(.visible, for: .navigationBar)
@@ -65,6 +77,7 @@ struct MapTabView: View {
         .onChange(of: filteredCat == nil) { _, missing in
             if missing { catFilter = nil }
         }
+        .onChange(of: scenePhase) { updateFeedActivity() }
     }
 
     /// Other people's pins, unless one of your cats is filtered. Never your own sightings,
@@ -72,6 +85,14 @@ struct MapTabView: View {
     private func othersPins(showing onlyCat: UUID?, ownSightingIDs: Set<UUID>) -> [MapPin] {
         guard onlyCat == nil, let feed else { return [] }
         return feed.pins.filter { !ownSightingIDs.contains($0.id) }
+    }
+
+    private func updateFeedActivity() {
+        if mapIsVisible, scenePhase == .active {
+            feed?.resume()
+        } else {
+            feed?.pause()
+        }
     }
 
     private func open(_ pin: MapPin) {

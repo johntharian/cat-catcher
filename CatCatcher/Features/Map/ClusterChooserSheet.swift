@@ -103,7 +103,7 @@ private struct OthersChooserRow: View {
                         .font(.subheadline)
                         .foregroundStyle(Theme.accentText)
                 }
-                Text(pin.capturedAt.formatted(date: .abbreviated, time: .omitted))
+                Text(pin.capturedAt.formatted(date: .abbreviated, time: .shortened))
                     .font(.subheadline)
                 if let area = pin.areaName {
                     Text("Seen around \(area)")

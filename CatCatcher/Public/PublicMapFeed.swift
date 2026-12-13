@@ -10,7 +10,10 @@ import Observation
 /// people and hidden cats; own cats always come from local data.
 ///
 /// On failure the last pins stay and `unreachable` turns on (the map shows "Can't reach
-/// the public map right now"); the feed then retries every 30 s until a fetch works.
+/// the public map right now"). Network failures retry on a timer, backing off from 30 s
+/// to 5 min; server refusals (e.g. sign-in turned off) don't, and wait for the next region
+/// change or `resume()`. Nothing is fetched or retried while paused (map not on screen, or
+/// the app not active), so the server is never polled in the background.
 /// Fetching signs in anonymously if there is no session yet (invisible to the person).
 @MainActor
 @Observable
@@ -26,9 +29,15 @@ final class PublicMapFeed {
     @ObservationIgnored private var retryTask: Task<Void, Never>?
     /// Owners blocked on this device; their pins are dropped at once, before the server agrees.
     @ObservationIgnored private var blockedOwners: Set<UUID> = []
+    /// False while the map is off screen or the app isn't active.
+    @ObservationIgnored private var isActive = false
+    /// A fetch was asked for while paused; it runs on `resume()`.
+    @ObservationIgnored private var fetchWhenResumed = false
+    @ObservationIgnored private var retryDelay = PublicMapFeed.firstRetryDelay
 
     static let debounce: Duration = .milliseconds(500)
-    static let retryInterval: Duration = .seconds(30)
+    static let firstRetryDelay: Duration = .seconds(30)
+    static let maxRetryDelay: Duration = .seconds(300)
 
     init(store: any PublicStore) {
         self.store = store
@@ -50,6 +59,27 @@ final class PublicMapFeed {
         schedule(after: .zero)
     }
 
+    /// The map is on screen and the app active: fetch if anything is owed or the last fetch failed.
+    func resume() {
+        guard !isActive else { return }
+        isActive = true
+        if fetchWhenResumed || unreachable {
+            schedule(after: .zero)
+        }
+    }
+
+    /// The map left the screen or the app went inactive: stop fetching and retrying.
+    func pause() {
+        guard isActive else { return }
+        isActive = false
+        // A fetch cut short here runs again on resume.
+        if fetchTask != nil { fetchWhenResumed = true }
+        fetchTask?.cancel()
+        fetchTask = nil
+        retryTask?.cancel()
+        retryTask = nil
+    }
+
     /// Drops `ownerID`'s pins now and keeps them out of later results.
     func hideOwner(_ ownerID: UUID) {
         blockedOwners.insert(ownerID)
@@ -58,6 +88,11 @@ final class PublicMapFeed {
 
     private func schedule(after delay: Duration) {
         guard let rect = lastRect else { return }
+        guard isActive else {
+            fetchWhenResumed = true
+            return
+        }
+        fetchWhenResumed = false
         fetchTask?.cancel()
         retryTask?.cancel()
         retryTask = nil
@@ -73,14 +108,22 @@ final class PublicMapFeed {
         do {
             let rows = try await store.fetchInRect(Self.geoRect(for: rect))
             guard !Task.isCancelled else { return }
-            pins = rows.filter { !blockedOwners.contains($0.ownerID) }.map(MapPin.init(publicRow:))
-            unreachable = false
+            fetchTask = nil
+            let fetched = rows.filter { !blockedOwners.contains($0.ownerID) }.map(MapPin.init(publicRow:))
+            if fetched != pins { pins = fetched }
+            if unreachable { unreachable = false }
+            retryDelay = Self.firstRetryDelay
         } catch {
             guard !Task.isCancelled, !Self.isCancellation(error) else { return }
-            unreachable = true
+            fetchTask = nil
+            if !unreachable { unreachable = true }
+            // Only network failures are retried on a timer; a refusal would just be refused again.
+            guard Self.isTransportError(error) else { return }
+            let delay = retryDelay
+            retryDelay = min(retryDelay * 2, Self.maxRetryDelay)
             retryTask = Task { [weak self] in
-                do { try await Task.sleep(for: Self.retryInterval) } catch { return }
-                self?.refresh()
+                do { try await Task.sleep(for: delay) } catch { return }
+                self?.retry()
             }
         }
     }
@@ -94,6 +137,19 @@ final class PublicMapFeed {
         let maxY = min(padded.maxY, world.maxY)
         padded = MKMapRect(x: padded.minX, y: minY, width: min(padded.width, world.width), height: maxY - minY)
         return GeoRect(region: MKCoordinateRegion(padded))
+    }
+
+    /// A timed retry: like `refresh()`, but keeps the back-off.
+    private func retry() {
+        retryTask = nil
+        guard isActive, let rect = lastRect else { return }
+        fetchTask?.cancel()
+        fetchTask = Task { [weak self] in await self?.fetch(rect) }
+    }
+
+    /// The request never got an answer (offline, timeout, DNS, TLS…).
+    private static func isTransportError(_ error: any Error) -> Bool {
+        error is URLError || (error as NSError).domain == NSURLErrorDomain
     }
 
     private static func isCancellation(_ error: any Error) -> Bool {

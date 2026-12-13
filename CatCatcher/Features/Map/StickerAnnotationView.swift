@@ -142,10 +142,16 @@ private final class StickerSlot {
     }
 }
 
-/// A sticker image view that can draw a thin white ring around itself, marking
-/// another person's cat. The ring follows the view's size (zoom) and rotation (groups).
+/// A sticker image view that can draw a thin white ring around its sticker, marking
+/// another person's cat. The ring is a rounded rectangle hugging the drawn (aspect-fit)
+/// image, just outside it, with no fill, so the sticker is never covered. It follows the
+/// view's size (zoom) and rotation (groups).
 private final class RingedImageView: UIImageView {
     private let ring = CAShapeLayer()
+
+    override var image: UIImage? {
+        didSet { if showsRing { setNeedsLayout() } }
+    }
 
     var showsRing = false {
         didSet {
@@ -157,7 +163,7 @@ private final class RingedImageView: UIImageView {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        ring.fillColor = UIColor.white.withAlphaComponent(0.3).cgColor
+        ring.fillColor = UIColor.clear.cgColor
         ring.strokeColor = UIColor.white.cgColor
         ring.isHidden = true
         layer.insertSublayer(ring, at: 0)
@@ -173,16 +179,25 @@ private final class RingedImageView: UIImageView {
         guard showsRing else { return }
         let side = min(bounds.width, bounds.height)
         let lineWidth = max(1.5, (side * 0.045).rounded(.toNearestOrAwayFromZero))
-        let inset = lineWidth / 2
+        let drawn = Self.aspectFitRect(for: image?.size, in: bounds)
+        // Centred on a line just outside the image, so the stroke doesn't cover the sticker.
+        let ringRect = drawn.insetBy(dx: -lineWidth / 2, dy: -lineWidth / 2)
+        let cornerRadius = min(ringRect.width, ringRect.height) * 0.14
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         ring.lineWidth = lineWidth
         ring.frame = bounds
-        ring.path = UIBezierPath(
-            ovalIn: CGRect(x: bounds.midX - side / 2, y: bounds.midY - side / 2, width: side, height: side)
-                .insetBy(dx: inset, dy: inset)
-        ).cgPath
+        ring.path = UIBezierPath(roundedRect: ringRect, cornerRadius: cornerRadius).cgPath
         CATransaction.commit()
+    }
+
+    /// Where `.scaleAspectFit` draws an image of `size` in `bounds` (all of `bounds` if unknown).
+    private static func aspectFitRect(for size: CGSize?, in bounds: CGRect) -> CGRect {
+        guard let size, size.width > 0, size.height > 0 else { return bounds }
+        let scale = min(bounds.width / size.width, bounds.height / size.height)
+        let width = size.width * scale
+        let height = size.height * scale
+        return CGRect(x: bounds.midX - width / 2, y: bounds.midY - height / 2, width: width, height: height)
     }
 }
 
