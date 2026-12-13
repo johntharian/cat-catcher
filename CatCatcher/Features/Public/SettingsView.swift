@@ -12,6 +12,7 @@ struct SettingsView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
     @AppStorage("publicDisplayName") private var displayName = ""
+    @Query(filter: #Predicate<Cat> { $0.isPublic }) private var publicCats: [Cat]
 
     @State private var blocked: [BlockedUser] = []
     @State private var blockedState: BlockedState = .loading
@@ -32,6 +33,7 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             List {
+                lostSessionSection
                 nameSection
                 blockedSection
                 deleteSection
@@ -68,9 +70,44 @@ struct SettingsView: View {
 
     // MARK: - Sections
 
+    /// Shown once after this phone lost its sign-in: the cats shared before can't be changed now.
+    @ViewBuilder
+    private var lostSessionSection: some View {
+        let lost = SyncEngine.shared.lostOwnerIDs
+        if !lost.isEmpty {
+            Section {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Your earlier shared cats can't be updated from this phone any more. Ask the app owner to remove them.")
+                        .foregroundStyle(Theme.primaryText)
+                    Text("Reference: \(lost.map { $0.uuidString.lowercased() }.joined(separator: ", "))")
+                        .font(.caption2)
+                        .foregroundStyle(Theme.secondaryText)
+                        .textSelection(.enabled)
+                }
+                Button("OK") { SyncEngine.shared.dismissLostSessionNotice() }
+                    .foregroundStyle(Theme.accentText)
+            }
+        }
+    }
+
     private var nameSection: some View {
         Section {
-            if displayName.isEmpty {
+            if displayName.isEmpty, !publicCats.isEmpty {
+                // Public cats but no name (it was taken after a lost sign-in): they wait for one.
+                Button {
+                    editingName = true
+                } label: {
+                    HStack {
+                        Text("Choose a display name")
+                            .foregroundStyle(Theme.accentText)
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.footnote.bold())
+                            .foregroundStyle(Theme.tertiaryText)
+                    }
+                }
+                .disabled(isDeleting)
+            } else if displayName.isEmpty {
                 Text("Not set yet")
                     .foregroundStyle(Theme.secondaryText)
             } else {
@@ -94,7 +131,9 @@ struct SettingsView: View {
             Text("Display name")
         } footer: {
             Text(displayName.isEmpty
-                 ? "You pick one the first time you share a cat."
+                 ? (publicCats.isEmpty
+                    ? "You pick one the first time you share a cat."
+                    : "Your public cats wait for a display name before they go on the map.")
                  : "Others see “Caught by @\(displayName)” on cats you share.")
         }
     }

@@ -18,19 +18,47 @@ enum PublicProfile {
     /// The session id the profile was last saved under. A new session (e.g. after
     /// "Delete my public data") has no profile until it is saved again.
     private static let savedForOwnerKey = "publicProfileOwnerID"
+    private static let displayNameKey = "publicDisplayName"
 
     /// Creates or renames the server profile (signing in first if needed).
     /// Throws `PublicStoreError.displayNameTaken` when someone else has the name.
     static func save(displayName: String) async throws {
         guard let backend = PublicBackend.shared else { throw URLError(.cannotConnectToHost) }
-        try await SupabasePublicStore(backend: backend).upsertProfile(displayName: displayName)
-        UserDefaults.standard.set(backend.currentUserID?.uuidString, forKey: savedForOwnerKey)
+        let owner = try await SupabasePublicStore(backend: backend).upsertProfile(displayName: displayName)
+        markSaved(for: owner)
+        // Cats waiting for a profile (e.g. after a lost session) can go up now.
+        SyncEngine.shared.kick()
+    }
+
+    /// Remembers that the server profile exists for `owner` (the id the upsert actually used).
+    static func markSaved(for owner: UUID) {
+        UserDefaults.standard.set(owner.uuidString, forKey: savedForOwnerKey)
     }
 
     /// True when the profile is known to exist for the current session.
     static var isSavedForCurrentSession: Bool {
-        guard let id = PublicBackend.shared?.currentUserID?.uuidString else { return false }
-        return UserDefaults.standard.string(forKey: savedForOwnerKey) == id
+        guard let id = PublicBackend.shared?.currentUserID else { return false }
+        return isSaved(for: id)
+    }
+
+    static func isSaved(for owner: UUID) -> Bool {
+        UserDefaults.standard.string(forKey: savedForOwnerKey) == owner.uuidString
+    }
+
+    /// The session changed (the old one was lost): the profile must be saved again under the new one.
+    static func forgetSavedSession() {
+        UserDefaults.standard.removeObject(forKey: savedForOwnerKey)
+    }
+
+    /// The display name this phone last saved, or nil if none (or not a valid one).
+    static var storedDisplayName: String? {
+        let name = UserDefaults.standard.string(forKey: displayNameKey) ?? ""
+        return DisplayNameRules.isValid(name) ? name : nil
+    }
+
+    /// Clears the stored display name (e.g. someone else now has it), so the next share asks again.
+    static func forgetDisplayName() {
+        UserDefaults.standard.removeObject(forKey: displayNameKey)
     }
 
     /// True when the server could not be reached at all, as opposed to answering with an error.
@@ -43,7 +71,7 @@ enum PublicProfile {
     /// "Delete my public data", so the next share starts the gate from the beginning.
     static func forgetLocally() {
         let defaults = UserDefaults.standard
-        defaults.removeObject(forKey: "publicDisplayName")
+        defaults.removeObject(forKey: displayNameKey)
         defaults.removeObject(forKey: "acceptedCommunityRules")
         defaults.removeObject(forKey: savedForOwnerKey)
     }

@@ -124,8 +124,10 @@ enum PublicStoreError: Error, Equatable {
 
 /// The public map server. Every call signs in anonymously first if there is no session.
 protocol PublicStore: Sendable {
-    /// Creates or renames the caller's profile. Throws `PublicStoreError.displayNameTaken`.
-    func upsertProfile(displayName: String) async throws
+    /// Creates or renames the caller's profile and returns the user id it was saved under.
+    /// Throws `PublicStoreError.displayNameTaken`.
+    @discardableResult
+    func upsertProfile(displayName: String) async throws -> UUID
     /// True when nobody else has `displayName` (case-insensitively). The caller's own name counts as available.
     func displayNameAvailable(_ displayName: String) async throws -> Bool
 

@@ -62,6 +62,13 @@ enum SyncAction: Equatable, Sendable {
 
 /// Compares local public cats with the server records and lists what to send.
 enum SyncPlanner {
+    /// Owners of records that aren't `ownerID`: users from a lost session (see `SyncEngine`).
+    static func otherOwners(
+        remoteCats: [RemoteCatSnapshot], remoteSightings: [RemoteSightingSnapshot], ownerID: UUID
+    ) -> Set<UUID> {
+        Set(remoteCats.map(\.ownerID) + remoteSightings.map(\.ownerID)).subtracting([ownerID])
+    }
+
     /// Order: cat upserts → sighting uploads → sighting deletes → cat deletes.
     /// - A sighting whose cat changed is an upload (under the new cat) plus a delete (under the old one).
     /// - Sightings of a cat that is itself being deleted get no delete of their own: the server

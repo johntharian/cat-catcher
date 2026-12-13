@@ -28,7 +28,8 @@ struct SupabasePublicStore: PublicStore {
 
     // MARK: - Profile
 
-    func upsertProfile(displayName: String) async throws {
+    @discardableResult
+    func upsertProfile(displayName: String) async throws -> UUID {
         let owner = try await ownerID()
         do {
             try await client.from("profiles")
@@ -37,6 +38,7 @@ struct SupabasePublicStore: PublicStore {
         } catch let error as PostgrestError where error.code == "23505" {
             throw PublicStoreError.displayNameTaken
         }
+        return owner
     }
 
     func displayNameAvailable(_ displayName: String) async throws -> Bool {

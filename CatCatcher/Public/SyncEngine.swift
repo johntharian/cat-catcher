@@ -24,6 +24,10 @@ final class SyncEngine {
     private(set) var status: [UUID: CatSyncStatus] = [:]
     /// False after a run failed to reach the server; true again after the next success.
     private(set) var isReachable = true
+    /// Server user ids whose shared cats this phone lost the ability to change (the sign-in was
+    /// lost and a new one made). Their cats stay on the public map until the app owner removes
+    /// them. Kept until the person has seen the notice in Settings.
+    private(set) var lostOwnerIDs: [UUID] = SyncEngine.loadLostOwnerIDs()
 
     @ObservationIgnored private var container: ModelContainer?
     @ObservationIgnored private var backend: PublicBackend?
@@ -40,12 +44,14 @@ final class SyncEngine {
     @ObservationIgnored private var isSuspended = false
 
     private static let retryDelay: Duration = .seconds(60)
+    private static let lostOwnersKey = "lostPublicOwnerIDs"
 
     private init() {}
 
     /// Connects to the app's container and kicks once. Safe to call more than once.
     func start(container: ModelContainer) {
-        guard self.container == nil, let backend = PublicBackend.shared else { return }
+        // The unit-test host never talks to the server.
+        guard self.container == nil, !PublicBackend.isRunningTests, let backend = PublicBackend.shared else { return }
         self.container = container
         self.backend = backend
         self.store = SupabasePublicStore(backend: backend)
@@ -132,8 +138,8 @@ final class SyncEngine {
         }
 
         let local: [LocalPublicCat]
-        let remoteCats: [RemoteCatSnapshot]
-        let remoteSightings: [RemoteSightingSnapshot]
+        var remoteCats: [RemoteCatSnapshot]
+        var remoteSightings: [RemoteSightingSnapshot]
         do {
             local = try Self.localPublicCats(in: context)
             remoteCats = try context.fetch(FetchDescriptor<RemoteCatRecord>()).map {
@@ -144,6 +150,9 @@ final class SyncEngine {
             }
         } catch {
             return
+        }
+        if let owner = backend.currentUserID {
+            dropLostSessionRecords(owner: owner, cats: &remoteCats, sightings: &remoteSightings, in: context)
         }
 
         // Nothing public and nothing on the server: never create a session for this. Records
@@ -177,18 +186,24 @@ final class SyncEngine {
             if offline { scheduleRetry() }
             return
         }
-        // Records from an earlier session (e.g. after "Delete my public data") are ignored by
-        // the planner; drop them so they don't linger.
         isReachable = true
-        removeRecords(notOwnedBy: owner, in: context)
+        // A new session (the old one was lost): its records can't be acted on any more.
+        dropLostSessionRecords(owner: owner, cats: &remoteCats, sightings: &remoteSightings, in: context)
         plan = SyncPlanner.plan(local: local, remoteCats: remoteCats, remoteSightings: remoteSightings, ownerID: owner)
         publish(local: local, pending: Set(plan.map(\.catID)), failed: [])
+        await saveProfileIfNeeded(owner: owner, plan: plan, store: store)
 
         var failed: Set<UUID> = []
         var hadTransportFailure = false
-        for action in plan {
-            // Suspended mid-run (cancelled): stop before the next server call.
-            if Task.isCancelled { break }
+        var unfinished: Set<UUID> = []
+        for (index, action) in plan.enumerated() {
+            // Suspended mid-run (cancelled), or something changed (e.g. sharing turned off):
+            // stop before the next server call. Records are saved per action, so the rerun
+            // that follows plans from here with the latest local data.
+            if Task.isCancelled || rerunRequested {
+                unfinished = Set(plan[index...].map(\.catID))
+                break
+            }
             // A sighting can't go up under a cat that failed to go up.
             if case .uploadSighting = action, failed.contains(action.catID) { continue }
             do {
@@ -206,7 +221,7 @@ final class SyncEngine {
                 }
             }
         }
-        publish(local: local, pending: [], failed: failed)
+        publish(local: local, pending: unfinished.subtracting(failed), failed: failed)
         // Only network failures retry on a timer. Server rejections (e.g. no profile yet, RLS) and
         // local file errors wait for the next kick: a local change or the app coming forward.
         if hadTransportFailure { scheduleRetry() }
@@ -273,6 +288,60 @@ final class SyncEngine {
             }
         }
         try? context.save()
+    }
+
+    /// Records owned by another user than `owner` mean the stored sign-in was lost (e.g. its
+    /// refresh token was rejected) and a new anonymous user made: the old user's cats stay on the
+    /// server, and this phone can no longer change them. Remembers those users for a one-time
+    /// notice, forgets that the profile was saved (the new user has none yet), and drops the
+    /// records so syncing goes on under the new user.
+    private func dropLostSessionRecords(
+        owner: UUID, cats: inout [RemoteCatSnapshot], sightings: inout [RemoteSightingSnapshot], in context: ModelContext
+    ) {
+        let lost = SyncPlanner.otherOwners(remoteCats: cats, remoteSightings: sightings, ownerID: owner)
+        guard !lost.isEmpty else { return }
+        let known = Set(lostOwnerIDs)
+        let added = lost.subtracting(known).sorted { $0.uuidString < $1.uuidString }
+        if !added.isEmpty {
+            lostOwnerIDs += added
+            UserDefaults.standard.set(lostOwnerIDs.map(\.uuidString), forKey: Self.lostOwnersKey)
+        }
+        PublicProfile.forgetSavedSession()
+        removeRecords(notOwnedBy: owner, in: context)
+        cats.removeAll { $0.ownerID != owner }
+        sightings.removeAll { $0.ownerID != owner }
+    }
+
+    /// The person has read the lost-session notice.
+    func dismissLostSessionNotice() {
+        lostOwnerIDs = []
+        UserDefaults.standard.removeObject(forKey: Self.lostOwnersKey)
+    }
+
+    private static func loadLostOwnerIDs() -> [UUID] {
+        (UserDefaults.standard.stringArray(forKey: lostOwnersKey) ?? []).compactMap(UUID.init(uuidString:))
+    }
+
+    /// The server refuses cats without a profile. After a new session (the old one lost) there is
+    /// none, so the stored display name is saved again before anything is uploaded. If someone
+    /// else holds that name now (usually the lost user), the name is forgotten so the person picks
+    /// a new one in Settings; until then uploads fail and retry.
+    private func saveProfileIfNeeded(owner: UUID, plan: [SyncAction], store: any PublicStore) async {
+        let uploads = plan.contains {
+            switch $0 {
+            case .upsertCat, .uploadSighting: true
+            case .deleteSighting, .deleteCat: false
+            }
+        }
+        guard uploads, !PublicProfile.isSaved(for: owner), let name = PublicProfile.storedDisplayName else { return }
+        do {
+            let savedFor = try await store.upsertProfile(displayName: name)
+            PublicProfile.markSaved(for: savedFor)
+        } catch PublicStoreError.displayNameTaken {
+            PublicProfile.forgetDisplayName()
+        } catch {
+            // Unreachable or refused: the uploads below fail and retry as usual.
+        }
     }
 
     private func removeRecords(notOwnedBy owner: UUID, in context: ModelContext) {

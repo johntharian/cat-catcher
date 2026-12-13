@@ -85,6 +85,20 @@ update profiles set banned = true where display_name ilike '<name>';
 
 Unban with `banned = false`.
 
+**If someone's cats are stuck on the map.** If a phone loses its sign-in (rare), it can no
+longer change or remove the cats it shared before; the app asks the person to contact you and
+shows a reference id in Settings. That id is the old `owner_id` (or look it up with
+`select id from profiles where display_name ilike '<name>';`). Delete their cats (their
+sightings go with them):
+
+```sql
+delete from public_cats where owner_id = '<owner_id>';
+```
+
+Then in **Storage** → `cat-images`, delete the folder `<owner_id>/` (their photos and
+stickers). To also free their old display name, delete the profile instead, which removes
+the cats too: `delete from profiles where id = '<owner_id>';`.
+
 ## Free plan pausing
 
 A free Supabase project pauses after about a week without activity. While it is paused the

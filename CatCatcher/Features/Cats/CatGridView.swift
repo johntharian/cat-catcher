@@ -105,6 +105,12 @@ struct CatGridView: View {
                             showingSettings = true
                         } label: {
                             Image(systemName: "gearshape")
+                                // A notice is waiting in Settings.
+                                .overlay(alignment: .topTrailing) {
+                                    if !SyncEngine.shared.lostOwnerIDs.isEmpty {
+                                        Circle().fill(.red).frame(width: 8, height: 8).offset(x: 3, y: -3)
+                                    }
+                                }
                         }
                         .accessibilityLabel("Settings")
                     }

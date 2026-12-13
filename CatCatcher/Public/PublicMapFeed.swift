@@ -43,9 +43,11 @@ final class PublicMapFeed {
         self.store = store
     }
 
-    /// The feed for this build, or nil when the public map is not configured.
+    /// The feed for this build, or nil when the public map is not configured (or in the
+    /// unit-test host, which never talks to the server).
     static func make() -> PublicMapFeed? {
-        SupabasePublicStore.shared.map { PublicMapFeed(store: $0) }
+        guard !PublicBackend.isRunningTests else { return nil }
+        return SupabasePublicStore.shared.map { PublicMapFeed(store: $0) }
     }
 
     /// The map settled on `rect`: fetch it after the debounce, replacing any pending fetch.

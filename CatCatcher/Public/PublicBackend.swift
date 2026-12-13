@@ -11,7 +11,13 @@ final class PublicBackend {
     static let shared: PublicBackend? = PublicBackend(bundle: .main)
     static var isConfigured: Bool { shared != nil }
 
+    /// True inside the unit-test host: nothing there may start syncing or fetching from the network.
+    nonisolated static let isRunningTests = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+
     let client: SupabaseClient
+    /// The anonymous sign-in in flight, shared so callers arriving together (map feed, profile
+    /// save, sync) get the same new user instead of creating one each.
+    private var signIn: Task<UUID, any Error>?
 
     init?(bundle: Bundle) {
         guard
@@ -31,9 +37,16 @@ final class PublicBackend {
     /// An existing session is refreshed if needed; a refresh failure is thrown, not
     /// replaced by a new anonymous user, so a network blip never changes who the person is.
     func ensureSession() async throws -> UUID {
+        if let signIn {
+            return try await signIn.value
+        }
         if client.auth.currentSession != nil {
             return try await client.auth.session.user.id
         }
-        return try await client.auth.signInAnonymously().user.id
+        let auth = client.auth
+        let task = Task { try await auth.signInAnonymously().user.id }
+        signIn = task
+        defer { signIn = nil }
+        return try await task.value
     }
 }

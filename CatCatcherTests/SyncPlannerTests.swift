@@ -105,4 +105,13 @@ import Testing
         )
         #expect(plan.isEmpty)
     }
+
+    @Test func otherOwnersFindsRecordsFromALostSession() {
+        let (_, cats, sightings) = syncedCat()
+        #expect(SyncPlanner.otherOwners(remoteCats: cats, remoteSightings: sightings, ownerID: owner).isEmpty)
+
+        let newOwner = UUID()
+        #expect(SyncPlanner.otherOwners(remoteCats: cats, remoteSightings: sightings, ownerID: newOwner) == [owner])
+        #expect(SyncPlanner.otherOwners(remoteCats: [], remoteSightings: sightings, ownerID: newOwner) == [owner])
+    }
 }
