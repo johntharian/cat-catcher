@@ -8,6 +8,8 @@ final class Cat {
     var notes: String?
     var coverSightingID: UUID?
     var createdAt: Date
+    /// Shown on the public map. Defaults to false so v1 stores migrate with every cat private.
+    var isPublic: Bool = false
     @Relationship(deleteRule: .cascade, inverse: \Sighting.cat)
     var sightings: [Sighting]
 

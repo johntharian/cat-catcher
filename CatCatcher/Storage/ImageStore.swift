@@ -65,6 +65,11 @@ final class ImageStore: ImageStoring {
         try? FileManager.default.removeItem(at: url(for: name))
     }
 
+    /// Where the file named `name` lives (it may not exist).
+    func fileURL(named name: String) -> URL {
+        url(for: name)
+    }
+
     private func url(for name: String) -> URL {
         directory.appendingPathComponent(name, isDirectory: false)
     }

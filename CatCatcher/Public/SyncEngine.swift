@@ -1,0 +1,273 @@
+import CoreLocation
+import Foundation
+import Observation
+import SwiftData
+
+enum CatSyncStatus: Equatable, Sendable {
+    case synced
+    case pending
+    case failed
+}
+
+/// Sends public cats to the public map server.
+///
+/// Each run plans with `SyncPlanner` (local public cats vs. `Remote*Record`s) and performs the
+/// actions one at a time, updating the records after each success. Local data is only read,
+/// never changed, so a network failure can never affect a cat. Does nothing when the public map
+/// is not configured, and only signs in when there is something to send or delete.
+@MainActor
+@Observable
+final class SyncEngine {
+    static let shared = SyncEngine()
+
+    /// Per local public cat. Cats that are not public have no entry.
+    private(set) var status: [UUID: CatSyncStatus] = [:]
+    /// False after a run failed to reach the server; true again after the next success.
+    private(set) var isReachable = true
+
+    @ObservationIgnored private var container: ModelContainer?
+    @ObservationIgnored private var backend: PublicBackend?
+    @ObservationIgnored private var store: (any PublicStore)?
+    @ObservationIgnored private var images: ImageStore = .shared
+    @ObservationIgnored private var debounceTask: Task<Void, Never>?
+    @ObservationIgnored private var retryTask: Task<Void, Never>?
+    @ObservationIgnored private var runTask: Task<Void, Never>?
+    @ObservationIgnored private var rerunRequested = false
+    @ObservationIgnored private var saveObserver: (any NSObjectProtocol)?
+    /// The context the current run writes records through; its own saves don't trigger a kick.
+    @ObservationIgnored private var runContextID: ObjectIdentifier?
+
+    private static let retryDelay: Duration = .seconds(60)
+
+    private init() {}
+
+    /// Connects to the app's container and kicks once. Safe to call more than once.
+    func start(container: ModelContainer) {
+        guard self.container == nil, let backend = PublicBackend.shared else { return }
+        self.container = container
+        self.backend = backend
+        self.store = SupabasePublicStore(backend: backend)
+        saveObserver = NotificationCenter.default.addObserver(
+            forName: ModelContext.didSave, object: nil, queue: .main
+        ) { note in
+            let source = (note.object as AnyObject?).map(ObjectIdentifier.init)
+            MainActor.assumeIsolated {
+                guard source == nil || source != SyncEngine.shared.runContextID else { return }
+                SyncEngine.shared.kick()
+            }
+        }
+        kick()
+    }
+
+    /// Schedules a sync in 1 s (restarting the wait on each call). Never throws.
+    func kick() {
+        guard store != nil else { return }
+        debounceTask?.cancel()
+        debounceTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1))
+            guard !Task.isCancelled else { return }
+            self?.runOrQueue()
+        }
+    }
+
+    /// One run at a time; a kick during a run causes exactly one more run afterwards.
+    private func runOrQueue() {
+        if runTask != nil {
+            rerunRequested = true
+            return
+        }
+        runTask = Task { [weak self] in
+            guard let self else { return }
+            repeat {
+                rerunRequested = false
+                await runOnce()
+            } while rerunRequested
+            runTask = nil
+        }
+    }
+
+    private func runOnce() async {
+        guard let container, let backend, let store else { return }
+        retryTask?.cancel()
+        let context = ModelContext(container)
+        context.autosaveEnabled = false
+        runContextID = ObjectIdentifier(context)
+        defer { runContextID = nil }
+
+        let local: [LocalPublicCat]
+        let remoteCats: [RemoteCatSnapshot]
+        let remoteSightings: [RemoteSightingSnapshot]
+        do {
+            local = try Self.localPublicCats(in: context)
+            remoteCats = try context.fetch(FetchDescriptor<RemoteCatRecord>()).map {
+                RemoteCatSnapshot(catID: $0.catID, ownerID: $0.ownerID, name: $0.name, coverSightingID: $0.coverSightingID)
+            }
+            remoteSightings = try context.fetch(FetchDescriptor<RemoteSightingRecord>()).map {
+                RemoteSightingSnapshot(sightingID: $0.sightingID, catID: $0.catID, ownerID: $0.ownerID)
+            }
+        } catch {
+            return
+        }
+
+        // Nothing public and nothing on the server: never create a session for this. Records
+        // without a session belong to a lost session, which a new one couldn't delete anyway.
+        let hasRecords = !remoteCats.isEmpty || !remoteSightings.isEmpty
+        guard !local.isEmpty || (hasRecords && backend.currentUserID != nil) else {
+            publish(local: [], pending: [], failed: [])
+            return
+        }
+
+        var plan: [SyncAction] = []
+        if let owner = backend.currentUserID {
+            plan = SyncPlanner.plan(local: local, remoteCats: remoteCats, remoteSightings: remoteSightings, ownerID: owner)
+            if plan.isEmpty {
+                publish(local: local, pending: [], failed: [])
+                return
+            }
+        }
+
+        let owner: UUID
+        do {
+            owner = try await backend.ensureSession()
+        } catch {
+            isReachable = false
+            // Without a session nothing could be checked, so every cat that may need sending failed.
+            let unsent = plan.isEmpty ? Set(local.map(\.id)) : Set(plan.map(\.catID))
+            publish(local: local, pending: [], failed: unsent)
+            scheduleRetry()
+            return
+        }
+        // Records from an earlier session (e.g. after "Delete my public data") are ignored by
+        // the planner; drop them so they don't linger.
+        removeRecords(notOwnedBy: owner, in: context)
+        plan = SyncPlanner.plan(local: local, remoteCats: remoteCats, remoteSightings: remoteSightings, ownerID: owner)
+        publish(local: local, pending: Set(plan.map(\.catID)), failed: [])
+
+        var failed: Set<UUID> = []
+        for action in plan {
+            // A sighting can't go up under a cat that failed to go up.
+            if case .uploadSighting = action, failed.contains(action.catID) { continue }
+            do {
+                try await perform(action, store: store)
+                record(action, owner: owner, in: context)
+                isReachable = true
+            } catch {
+                failed.insert(action.catID)
+                if !(error is CocoaError) && !(error is ImageStoreError) { isReachable = false }
+            }
+        }
+        publish(local: local, pending: [], failed: failed)
+        if !failed.isEmpty { scheduleRetry() }
+    }
+
+    private func perform(_ action: SyncAction, store: any PublicStore) async throws {
+        switch action {
+        case .upsertCat(let cat):
+            try await store.upsertCat(cat)
+        case .uploadSighting(let sighting):
+            let photoURL = images.fileURL(named: sighting.photoFilename)
+            let stickerURL = images.fileURL(named: sighting.stickerFilename)
+            let (photo, sticker) = try await Task.detached(priority: .utility) {
+                (try UploadImages.photoJPEG(from: photoURL), try UploadImages.stickerPNG(from: stickerURL))
+            }.value
+            // Only the blurred cell centre ever leaves the phone.
+            let blurred = sighting.coordinate.map(LocationBlur.blurred)
+            let area: String? = if let blurred { await publicAreaName(for: blurred) } else { nil }
+            try await store.uploadSighting(sighting, blurred: blurred, areaName: area, photo: photo, sticker: sticker)
+        case .deleteSighting(let id, let catID):
+            try await store.deleteSighting(id: id, catID: catID)
+        case .deleteCat(let id):
+            try await store.deleteCat(id: id)
+        }
+    }
+
+    /// Updates the server records after `action` succeeded, and saves.
+    private func record(_ action: SyncAction, owner: UUID, in context: ModelContext) {
+        switch action {
+        case .upsertCat(let cat):
+            if let existing = try? context.fetch(Self.catRecord(cat.id)).first {
+                existing.ownerID = owner
+                existing.name = cat.name
+                existing.coverSightingID = cat.coverSightingID
+            } else {
+                context.insert(RemoteCatRecord(catID: cat.id, ownerID: owner, name: cat.name, coverSightingID: cat.coverSightingID))
+            }
+        case .uploadSighting(let sighting):
+            if let existing = try? context.fetch(Self.sightingRecord(sighting.id)).first {
+                existing.catID = sighting.catID
+                existing.ownerID = owner
+            } else {
+                context.insert(RemoteSightingRecord(sightingID: sighting.id, catID: sighting.catID, ownerID: owner))
+            }
+        case .deleteSighting(let id, let catID):
+            // If it was just re-uploaded under another cat, the record now says so: keep it.
+            for record in (try? context.fetch(Self.sightingRecord(id))) ?? [] where record.catID == catID {
+                context.delete(record)
+            }
+        case .deleteCat(let id):
+            for record in (try? context.fetch(Self.catRecord(id))) ?? [] {
+                context.delete(record)
+            }
+            let sightings = FetchDescriptor<RemoteSightingRecord>(predicate: #Predicate { $0.catID == id })
+            for record in (try? context.fetch(sightings)) ?? [] {
+                context.delete(record)
+            }
+        }
+        try? context.save()
+    }
+
+    private func removeRecords(notOwnedBy owner: UUID, in context: ModelContext) {
+        let cats = FetchDescriptor<RemoteCatRecord>(predicate: #Predicate { $0.ownerID != owner })
+        let sightings = FetchDescriptor<RemoteSightingRecord>(predicate: #Predicate { $0.ownerID != owner })
+        let stale: [any PersistentModel] = ((try? context.fetch(cats)) ?? []) + ((try? context.fetch(sightings)) ?? [])
+        guard !stale.isEmpty else { return }
+        stale.forEach { context.delete($0) }
+        try? context.save()
+    }
+
+    private func publish(local: [LocalPublicCat], pending: Set<UUID>, failed: Set<UUID>) {
+        var next: [UUID: CatSyncStatus] = [:]
+        for cat in local {
+            next[cat.id] = failed.contains(cat.id) ? .failed : pending.contains(cat.id) ? .pending : .synced
+        }
+        if next != status { status = next }
+    }
+
+    private func scheduleRetry() {
+        retryTask?.cancel()
+        retryTask = Task { [weak self] in
+            try? await Task.sleep(for: Self.retryDelay)
+            guard !Task.isCancelled else { return }
+            self?.kick()
+        }
+    }
+
+    // MARK: - Reading local data
+
+    private static func localPublicCats(in context: ModelContext) throws -> [LocalPublicCat] {
+        let cats = try context.fetch(FetchDescriptor<Cat>(predicate: #Predicate { $0.isPublic }))
+        return cats.map { cat in
+            LocalPublicCat(
+                id: cat.id,
+                name: cat.name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "",
+                coverSightingID: cat.coverSighting?.id,
+                sightings: cat.sightings
+                    .sorted { $0.capturedAt < $1.capturedAt }
+                    .map {
+                        LocalPublicSighting(
+                            id: $0.id, catID: cat.id, capturedAt: $0.capturedAt, coordinate: $0.coordinate,
+                            photoFilename: $0.photoFilename, stickerFilename: $0.stickerFilename
+                        )
+                    }
+            )
+        }
+    }
+
+    private static func catRecord(_ id: UUID) -> FetchDescriptor<RemoteCatRecord> {
+        FetchDescriptor(predicate: #Predicate { $0.catID == id })
+    }
+
+    private static func sightingRecord(_ id: UUID) -> FetchDescriptor<RemoteSightingRecord> {
+        FetchDescriptor(predicate: #Predicate { $0.sightingID == id })
+    }
+}
