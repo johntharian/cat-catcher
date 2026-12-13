@@ -17,6 +17,8 @@ struct AssignCatView: View {
     @State private var confirmedShare = false
     /// The cat to save privately after its share was cancelled, once the person has been told.
     @State private var savingPrivately: Cat?
+    /// An already public cat picked with the switch off: adding to it shares this photo too.
+    @State private var confirmingPublicCat: Cat?
 
     var body: some View {
         VStack(spacing: 20) {
@@ -79,6 +81,16 @@ struct AssignCatView: View {
         } message: { cat in
             Text("\(cat.displayName) stays off the public map. You can share it later from its profile.")
         }
+        .alert(
+            "Share this photo?",
+            isPresented: Binding(get: { confirmingPublicCat != nil }, set: { if !$0 { confirmingPublicCat = nil } }),
+            presenting: confirmingPublicCat
+        ) { cat in
+            Button("Cancel", role: .cancel) {}
+            Button("Share") { saveSighting(of: cat) }
+        } message: { cat in
+            Text("\(cat.displayName) is on the public map. This photo will be shared too, roughly where it was taken.")
+        }
     }
 
     private var newCatForm: some View {
@@ -113,7 +125,7 @@ struct AssignCatView: View {
                 HStack(spacing: 14) {
                     ForEach(cats) { cat in
                         Button { pick(cat) } label: {
-                            CatChip(cat: cat, images: images)
+                            CatChip(cat: cat, images: images, showsPublic: PublicBackend.isConfigured && cat.isPublic)
                         }
                         .buttonStyle(.plain)
                     }
@@ -144,13 +156,16 @@ struct AssignCatView: View {
     }
 
     /// A private cat with "Show on public map" on is confirmed first, showing all its stickers,
-    /// since sharing it publishes its earlier sightings too. Public cats need no confirmation.
+    /// since sharing it publishes its earlier sightings too. A public cat picked with the switch
+    /// off is confirmed too: its new sighting goes public with it.
     private func pick(_ cat: Cat) {
-        guard !model.isSaving, confirmingCat == nil else { return }
+        guard !model.isSaving, confirmingCat == nil, confirmingPublicCat == nil else { return }
         if model.makePublic, !cat.isPublic {
             confirmedShare = false
             pendingCat = cat
             confirmingCat = cat
+        } else if !model.makePublic, cat.isPublic, PublicBackend.isConfigured {
+            confirmingPublicCat = cat
         } else {
             saveSighting(of: cat)
         }
@@ -198,6 +213,8 @@ struct AssignCatView: View {
 private struct CatChip: View {
     let cat: Cat
     let images: any ImageStoring
+    /// A small globe in the corner for cats already on the public map.
+    var showsPublic = false
     @State private var cover: CGImage?
 
     var body: some View {
@@ -217,6 +234,15 @@ private struct CatChip: View {
         .frame(width: 116)
         .padding(.vertical, 12)
         .background(.background, in: RoundedRectangle(cornerRadius: 20))
+        .overlay(alignment: .topTrailing) {
+            if showsPublic {
+                Image(systemName: "globe.europe.africa.fill")
+                    .font(.subheadline)
+                    .foregroundStyle(.orange)
+                    .padding(8)
+                    .accessibilityLabel("On the public map")
+            }
+        }
         .task(id: cat.coverSighting?.stickerFilename) {
             guard let name = cat.coverSighting?.stickerFilename else { return }
             cover = await StickerImageCache.shared.image(named: name, maxPixelSize: 288, images: images)
