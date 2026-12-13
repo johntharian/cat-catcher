@@ -250,14 +250,16 @@ struct SettingsView: View {
                     message: "Your public data was removed from the public map. This phone will finish making your cats private shortly."
                 )
             } catch where PublicProfile.isUnreachable(error) {
+                // The server part may be half done (e.g. photos removed but not the cats), so
+                // ask for a retry: deleting again is safe and finishes the job.
                 notice = Notice(
                     title: "Can't reach the public map right now",
-                    message: "Nothing was changed on this phone. Please try again when you're online."
+                    message: "Couldn't finish deleting. Please try again when you're online."
                 )
             } catch {
                 notice = Notice(
-                    title: "Couldn't delete your public data",
-                    message: "Nothing was changed on this phone. Please try again later."
+                    title: "Couldn't finish deleting",
+                    message: "Please try again."
                 )
             }
         }
