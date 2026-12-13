@@ -130,11 +130,12 @@ final class SyncEngine {
         do {
             owner = try await backend.ensureSession()
         } catch {
-            isReachable = false
+            let offline = Self.isTransportError(error)
+            if offline { isReachable = false }
             // Without a session nothing could be checked, so every cat that may need sending failed.
             let unsent = plan.isEmpty ? Set(local.map(\.id)) : Set(plan.map(\.catID))
             publish(local: local, pending: [], failed: unsent)
-            scheduleRetry()
+            if offline { scheduleRetry() }
             return
         }
         // Records from an earlier session (e.g. after "Delete my public data") are ignored by
@@ -144,6 +145,7 @@ final class SyncEngine {
         publish(local: local, pending: Set(plan.map(\.catID)), failed: [])
 
         var failed: Set<UUID> = []
+        var hadTransportFailure = false
         for action in plan {
             // A sighting can't go up under a cat that failed to go up.
             if case .uploadSighting = action, failed.contains(action.catID) { continue }
@@ -153,11 +155,23 @@ final class SyncEngine {
                 isReachable = true
             } catch {
                 failed.insert(action.catID)
-                if !(error is CocoaError) && !(error is ImageStoreError) { isReachable = false }
+                if Self.isTransportError(error) {
+                    hadTransportFailure = true
+                    isReachable = false
+                }
             }
         }
         publish(local: local, pending: [], failed: failed)
-        if !failed.isEmpty { scheduleRetry() }
+        // Only network failures retry on a timer. Server rejections (e.g. no profile yet, RLS) and
+        // local file errors wait for the next kick: a local change or the app coming forward.
+        if hadTransportFailure { scheduleRetry() }
+    }
+
+    /// True when the server could not be reached at all (offline, timeout, DNS, TLS...),
+    /// as opposed to the server answering with an error.
+    private static func isTransportError(_ error: any Error) -> Bool {
+        if error is URLError { return true }
+        return (error as NSError).domain == NSURLErrorDomain
     }
 
     private func perform(_ action: SyncAction, store: any PublicStore) async throws {
